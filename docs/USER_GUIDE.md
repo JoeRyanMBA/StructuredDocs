@@ -32,6 +32,12 @@ Open **Collections > Import**, choose **Collection**, and select Markdown or Wor
 
 On **Collections > Import**, choose **Create Collection**. Select the project and provide the new collection's name and unique ID, then choose multiple Markdown or Word files. Each file becomes one topic in the new collection. Review the import results before using the collection.
 
+### Copy or move a topic tree to another collection
+
+Open the source collection and choose **Organize**. Select the parent topic whose complete tree you want to transfer; its nested subtopics are included automatically. Select **Copy / Move Tree** (or open the same action from the selected topic's context menu), choose **Copy** or **Move**, and then choose an existing destination collection or **Create a new collection**.
+
+**Copy** keeps the tree in the source collection, while **Move** removes the complete tree from that collection. The destination receives the selected topic and all descendants in their existing order and hierarchy. StructuredDocs prevents transferring topics that already exist in the destination or would exceed the supported topic nesting depth. Save pending topic or collection edits before starting the transfer.
+
 ## Author a topic
 
 Open **Author > Topics** and create a topic, or open an existing topic to edit it. Enter a title and content, then select **Create Topic** or **Update Topic** to save. Use the **Markdown** mode for raw Markdown, **WYSIWYG** for visual editing, or **Preview** to inspect rendered content. Existing topics can also be organized with tags and project or collection associations.

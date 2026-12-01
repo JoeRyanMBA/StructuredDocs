@@ -2,6 +2,7 @@ from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict
+import uuid
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from ..models import db, Collection, Topic, collection_topic_tree, Project, Publication, PublicationNode, build_variable_mapping_for_collection, substitute_variables_in_text
@@ -249,8 +250,9 @@ def create_collection():
     '/<int:source_collection_id>/topics/<int:topic_id>/transfer',
     methods=['POST'],
 )
+@collections_bp.route('/topic-tree-transfer', methods=['POST'])
 @jwt_required()
-def transfer_topic_subtree(source_collection_id, topic_id):
+def transfer_topic_subtree(source_collection_id=None, topic_id=None):
     """Atomically copy or move a topic subtree between collections.
 
     The subtree is identified by the selected topic's row in the source
@@ -260,6 +262,20 @@ def transfer_topic_subtree(source_collection_id, topic_id):
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'A JSON request body is required'}), 400
+
+    if source_collection_id is None:
+        try:
+            source_collection_id = _optional_int(
+                data.get('source_collection_id'),
+                'source_collection_id',
+            )
+            topic_id = _optional_int(data.get('root_topic_id'), 'root_topic_id')
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+        if source_collection_id is None or topic_id is None:
+            return jsonify({
+                'error': 'source_collection_id and root_topic_id are required'
+            }), 400
 
     operation = data.get('operation')
     if operation not in ('copy', 'move'):
@@ -326,8 +342,10 @@ def transfer_topic_subtree(source_collection_id, topic_id):
                 return jsonify({'error': 'New collection name is required'}), 400
             if len(name.strip()) > 200:
                 return jsonify({'error': 'New collection name cannot exceed 200 characters'}), 400
-            if not isinstance(form_number, str) or not form_number.strip():
-                return jsonify({'error': 'New collection form_number is required'}), 400
+            if form_number is None:
+                form_number = f'AUTO-{uuid.uuid4().hex[:12].upper()}'
+            elif not isinstance(form_number, str) or not form_number.strip():
+                return jsonify({'error': 'New collection form_number must be a non-empty string'}), 400
             if len(form_number.strip()) > 100:
                 return jsonify({'error': 'New collection form_number cannot exceed 100 characters'}), 400
 
@@ -337,12 +355,18 @@ def transfer_topic_subtree(source_collection_id, topic_id):
 
             try:
                 new_parent_id = _optional_int(
-                    new_collection_data.get('parentId'),
-                    'new_collection.parentId',
+                    new_collection_data.get(
+                        'parent_id',
+                        new_collection_data.get('parentId'),
+                    ),
+                    'new_collection.parent_id',
                 )
                 new_project_id = _optional_int(
-                    new_collection_data.get('projectId'),
-                    'new_collection.projectId',
+                    new_collection_data.get(
+                        'project_id',
+                        new_collection_data.get('projectId'),
+                    ),
+                    'new_collection.project_id',
                 )
                 new_collection_position = _require_non_negative_int(
                     new_collection_data.get('position', 0),
@@ -437,6 +461,51 @@ def transfer_topic_subtree(source_collection_id, topic_id):
         ):
             return jsonify({
                 'error': 'destination_parent_topic_id is not assigned to the destination collection'
+            }), 400
+
+        subtree_depth = {}
+
+        def measure_subtree_depth(parent_topic_id):
+            depths = [
+                measure_subtree_depth(child_row['topic_id'])
+                for child_row in children_by_parent.get(parent_topic_id, [])
+            ]
+            subtree_depth[parent_topic_id] = 1 + max(depths, default=0)
+            return subtree_depth[parent_topic_id]
+
+        subtree_height = measure_subtree_depth(topic_id)
+        if destination_parent_topic_id is None:
+            destination_parent_depth = -1
+        else:
+            destination_rows_by_topic = {
+                row['topic_id']: row for row in destination_rows
+            }
+            destination_parent_depth = 0
+            ancestor_id = destination_parent_topic_id
+            visited_ancestors = set()
+            while True:
+                if ancestor_id in visited_ancestors:
+                    return jsonify({
+                        'error': 'Destination collection hierarchy contains a cycle'
+                    }), 409
+                visited_ancestors.add(ancestor_id)
+                ancestor = destination_rows_by_topic.get(ancestor_id)
+                if ancestor is None:
+                    return jsonify({
+                        'error': 'Destination collection hierarchy is incomplete'
+                    }), 409
+                if ancestor['parent_topic_id'] is None:
+                    break
+                destination_parent_depth += 1
+                ancestor_id = ancestor['parent_topic_id']
+
+        resulting_max_depth = destination_parent_depth + subtree_height
+        if resulting_max_depth > 4:
+            return jsonify({
+                'error': (
+                    'The transferred subtree would exceed the supported '
+                    'five-level topic hierarchy'
+                )
             }), 400
 
         destination_siblings = [
