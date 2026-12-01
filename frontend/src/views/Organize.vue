@@ -113,6 +113,14 @@
             <div v-if="organizeMode && selectedTopics.size > 0" class="multi-select-controls">
               <span class="selected-count">{{ selectedTopics.size }} topic(s) selected</span>
               <button @click="clearSelection" class="clear-btn">Clear Selection</button>
+              <button
+                class="move-btn"
+                :disabled="selectedTopics.size !== 1"
+                title="Copy or move the selected topic and all of its subtopics"
+                @click="openTopicTreeTransfer"
+              >
+                Copy / Move Tree
+              </button>
               <button @click="moveSelectedToTop" class="move-btn">Move to Top</button>
               <button @click="moveSelectedToBottom" class="move-btn">Move to Bottom</button>
               <select v-model="moveTargetId" class="move-target-select">
@@ -339,6 +347,13 @@
       <div v-if="selectedTopics.size > 0" class="context-menu-item danger" @click="removeSelectedTopics">
         Remove Selected ({{ selectedTopics.size }})
       </div>
+      <div
+        v-if="selectedTopics.size === 1"
+        class="context-menu-item"
+        @click="openTopicTreeTransfer"
+      >
+        Copy / Move Topic Tree
+      </div>
     </div>
     
     <!-- Click outside to close context menu -->
@@ -357,6 +372,15 @@
       @close="closeVariableModal"
       @variables-configured="onVariablesConfigured"
     />
+    <TopicTreeTransferModal
+      v-if="topicTreeTransfer"
+      :source-collection="currentCollection"
+      :root-topic="topicTreeTransfer.rootTopic"
+      :collections="allCollections"
+      :projects="projects"
+      @close="topicTreeTransfer = null"
+      @transferred="onTopicTreeTransferred"
+    />
   </div>
 </template>
 
@@ -373,6 +397,7 @@ import TagEditor from '@/components/TagEditor.vue'
 import VariableSelectionModal from '@/components/VariableSelectionModal.vue'
 import OrganizeTopicNode from '@/components/OrganizeTopicNode.vue'
 import CollectionTopicPane from '@/components/CollectionTopicPane.vue'
+import TopicTreeTransferModal from '@/components/TopicTreeTransferModal.vue'
 
 import HelpIcon from '@/components/HelpIcon.vue'
 
@@ -384,7 +409,7 @@ export default {
       required: true
     }
   },
-  components: { CollectionTree, TopicItem, draggable, VariableSelectionModal, TagEditor, OrganizeTopicNode, CollectionTopicPane, HelpIcon },
+  components: { CollectionTree, TopicItem, draggable, VariableSelectionModal, TagEditor, OrganizeTopicNode, CollectionTopicPane, TopicTreeTransferModal, HelpIcon },
   setup() {
     return useCollectionPublishing()
   },
@@ -426,6 +451,7 @@ export default {
       , topicTagsMap: {}
       , refreshing: false
       , saving: false
+      , topicTreeTransfer: null
     }
   },
   computed: {
@@ -544,6 +570,45 @@ export default {
     next(false)
   },
   methods: {
+    openTopicTreeTransfer() {
+      this.closeContextMenu()
+      if (this.selectedTopics.size !== 1) {
+        toast.error('Select one parent topic to copy or move its entire tree.')
+        return
+      }
+      if (this.isDirty() || this.$refs.topicPane?.hasUnsavedChanges()) {
+        toast.error('Save your collection and topic changes before transferring a topic tree.')
+        return
+      }
+      const rootTopicId = [...this.selectedTopics][0]
+      const rootTopic = this.findTopicInTree(this.currentCollection.topics, rootTopicId)
+      if (!rootTopic) return
+      this.topicTreeTransfer = { rootTopic }
+    },
+    async onTopicTreeTransferred(result) {
+      this.topicTreeTransfer = null
+      this.clearSelection()
+      await this.reloadAfterTopicTreeTransfer()
+      toast.success(
+        result.operation === 'move'
+          ? `Moved ${result.topic_count} topic(s) to ${result.destination_collection.name}.`
+          : `Copied ${result.topic_count} topic(s) to ${result.destination_collection.name}.`
+      )
+    },
+    async reloadAfterTopicTreeTransfer() {
+      const [collections, fullCollection] = await Promise.all([
+        getCollections(),
+        getCollection(parseInt(this.id)),
+      ])
+      this.allCollections = collections
+      const reloadedCollection = this.findCollectionById(collections, parseInt(this.id))
+      if (reloadedCollection) this.currentCollection = reloadedCollection
+      if (!fullCollection.error) {
+        this.currentCollection.topics = (fullCollection.topics || []).map(t => this.ensureTopicStructure(t))
+      }
+      this.unassignedTopics = this.getUnassignedTopics()
+      this.setSnapshot()
+    },
     findTopicDepth(topics, topicId, depth = 0) {
       for (const topic of topics) {
         if (String(topic.id) === String(topicId)) return depth
