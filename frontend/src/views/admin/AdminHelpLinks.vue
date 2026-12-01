@@ -1,6 +1,6 @@
 <template>
   <section class="admin-page">
-    <h1>Help Links</h1>
+    <h1>Help Links <HelpIcon feature="admin.help-links" /></h1>
     <p class="subtitle">
       Every location in the app where a <i class="bi bi-info-circle"></i> help icon can appear is listed below.
       Click <i class="bi bi-pencil-square"></i> to add a description (and optional KB link), then toggle the row on to show the icon to users.

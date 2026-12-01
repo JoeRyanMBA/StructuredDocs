@@ -1,7 +1,7 @@
 <template>
   <div class="system-logs">
     <div class="header">
-      <h2>System Logs</h2>
+      <h2>System Logs <HelpIcon feature="admin.logs" /></h2>
       <div class="controls">
         <div class="filter-group">
           <label for="logLevel">Level:</label>

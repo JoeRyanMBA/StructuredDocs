@@ -3,7 +3,7 @@
     
     <div class="page-header">
       <div class="page-header-content">
-        <h1>Notification Management</h1>
+        <h1>Notification Management <HelpIcon feature="admin.notifications-manage" /></h1>
         <p class="subtitle">View and manage system notifications</p>
       </div>
       <div class="header-actions">

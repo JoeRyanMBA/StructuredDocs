@@ -2,7 +2,7 @@
   
   <div class="dashboard">
     <div class="dashboard-header">
-      <h1>Documentation Project Hub Dashboard</h1>
+      <h1>Documentation Project Hub Dashboard <HelpIcon feature="dashboard.home" /></h1>
       <p class="subtitle">Welcome, {{ firstName || 'User' }}!</p>
     </div>
     <div v-if="loading" class="loading-overlay">

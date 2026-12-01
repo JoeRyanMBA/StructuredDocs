@@ -7,7 +7,7 @@
 
       <!-- Header -->
       <div class="pub-header">
-        <h2>{{ pub.title }}</h2>
+        <h2>{{ pub.title }} <HelpIcon feature="publish.view" /></h2>
         <p v-if="pub.description" class="description">{{ pub.description }}</p>
       </div>
 

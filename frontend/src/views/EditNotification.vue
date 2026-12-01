@@ -1,6 +1,6 @@
 <template>
   <div class="edit-notification">
-    <h2>Edit Notification</h2>
+    <h2>Edit Notification <HelpIcon feature="admin.notifications-edit" /></h2>
     <form @submit.prevent="saveNotification">
       <div class="form-group">
         <label for="title">Title</label>

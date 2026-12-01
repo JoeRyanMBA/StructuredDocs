@@ -1,6 +1,6 @@
 <template>
   <section class="admin-page">
-  <h1>Bugs</h1>
+  <h1>Bugs <HelpIcon feature="admin.bugs" /></h1>
   <p class="subtitle">Bugs sent by users from the floating widget.</p>
 
     <div v-if="loading" class="loading">Loading…</div>

@@ -6,7 +6,7 @@
           ← Back to Dashboard
         </button>
         <div>
-          <h1>Incorporate Feedback</h1>
+          <h1>Incorporate Feedback <HelpIcon feature="reviews.incorporate" /></h1>
           <p class="page-subtitle">Completed reviews with requested revisions</p>
         </div>
       </div>
