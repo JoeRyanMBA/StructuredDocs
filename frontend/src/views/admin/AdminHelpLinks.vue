@@ -128,22 +128,31 @@
                 v-model.trim="kbTopicBaseUrl"
                 class="form-control"
                 type="url"
-                placeholder="https://example.com/user-guide.html"
-                aria-label="Knowledge base URL"
+                placeholder="https://example.com/knowledge-base"
+                aria-label="Knowledge base location URL"
               />
-              <div class="topic-id-field">
-                <span>#topic-</span>
+              <div class="topic-path-fields">
+                <input
+                  v-model="kbCollectionId"
+                  type="number"
+                  min="1"
+                  step="1"
+                  placeholder="Collection ID"
+                  aria-label="StructuredDocs collection ID"
+                />
+                <span>/</span>
                 <input
                   v-model="kbTopicId"
                   type="number"
                   min="1"
                   step="1"
-                  placeholder="48"
+                  placeholder="Topic ID"
                   aria-label="StructuredDocs topic ID"
                 />
+                <span>.html</span>
               </div>
               <small class="form-text text-muted">
-                Enter the hosted KB URL and the topic ID shown in StructuredDocs.
+                Enter the hosted KB location URL, collection ID, and topic ID shown in StructuredDocs.
               </small>
               <code v-if="composedTopicUrl" class="composed-url">{{ composedTopicUrl }}</code>
             </div>
@@ -167,6 +176,7 @@ import { getAdminHelpLinks, createHelpLink, updateHelpLink } from '@/api/helpLin
 import { toFriendlyAuthError } from '@/api/base.js'
 import { toast } from '@/composables/useToast'
 import { HELP_FEATURE_KEYS, HELP_KEY_MAP } from '@/config/helpFeatureKeys'
+import { composeCanonicalTopicUrl, parseCanonicalTopicUrl } from '@/utils/helpLinkUrls'
 
 export default {
   name: 'AdminHelpLinks',
@@ -183,6 +193,7 @@ export default {
       form: { title: '', description: '', kb_url: '' },
       linkDestinationType: 'static',
       kbTopicBaseUrl: '',
+      kbCollectionId: '',
       kbTopicId: '',
       saving: false,
       saveError: null,
@@ -198,8 +209,7 @@ export default {
       }))
     },
     composedTopicUrl() {
-      if (!this.kbTopicBaseUrl || !this.kbTopicId) return ''
-      return `${this.kbTopicBaseUrl.split('#')[0]}#topic-${this.kbTopicId}`
+      return composeCanonicalTopicUrl(this.kbTopicBaseUrl, this.kbCollectionId, this.kbTopicId)
     },
   },
 
@@ -248,14 +258,16 @@ export default {
         description: row.link ? row.link.description : '',
         kb_url: row.link ? row.link.kb_url : '',
       }
-      const topicMatch = this.form.kb_url.match(/^(.*)#topic-(\d+)$/)
-      if (topicMatch) {
+      const topicDestination = parseCanonicalTopicUrl(this.form.kb_url)
+      if (topicDestination) {
         this.linkDestinationType = 'topic'
-        this.kbTopicBaseUrl = topicMatch[1]
-        this.kbTopicId = topicMatch[2]
+        this.kbTopicBaseUrl = topicDestination.baseUrl
+        this.kbCollectionId = topicDestination.collectionId
+        this.kbTopicId = topicDestination.topicId
       } else {
         this.linkDestinationType = 'static'
         this.kbTopicBaseUrl = ''
+        this.kbCollectionId = ''
         this.kbTopicId = ''
       }
       this.saveError = null
@@ -272,9 +284,11 @@ export default {
         return
       }
       if (this.linkDestinationType === 'topic') {
+        const collectionId = Number(this.kbCollectionId)
         const topicId = Number(this.kbTopicId)
-        if (!this.kbTopicBaseUrl || !Number.isInteger(topicId) || topicId < 1) {
-          this.saveError = 'Enter both the hosted knowledge-base URL and a valid topic ID, or switch to Static URL.'
+        if (!this.kbTopicBaseUrl || !Number.isInteger(collectionId) || collectionId < 1 ||
+            !Number.isInteger(topicId) || topicId < 1) {
+          this.saveError = 'Enter the hosted knowledge-base URL and valid collection and topic IDs, or switch to Static URL.'
           return
         }
         this.form.kb_url = this.composedTopicUrl
@@ -337,25 +351,25 @@ h1 { margin-bottom: 4px; }
   gap: .5rem;
 }
 
-.topic-id-field {
+.topic-path-fields {
   display: flex;
   align-items: center;
-  width: 12rem;
+  width: min(100%, 18rem);
   overflow: hidden;
   border: 1px solid #ced4da;
   border-radius: .375rem;
 }
 
-.topic-id-field span {
-  padding: .375rem 0 .375rem .65rem;
+.topic-path-fields span {
+  padding: .375rem .35rem;
   color: #6c757d;
   background: #f8f9fa;
 }
 
-.topic-id-field input {
+.topic-path-fields input {
   width: 100%;
   min-width: 0;
-  padding: .375rem .65rem .375rem 0;
+  padding: .375rem .65rem;
   border: 0;
   outline: 0;
 }
