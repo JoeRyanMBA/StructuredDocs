@@ -234,8 +234,10 @@ Open **Admin > Export Branding** to configure logos and styling used by PDF and 
 
 Open **Admin > Help Links** to manage contextual help destinations shown by help icons in the application.
 
-To link a Help Link directly to a topic in an exported knowledge base, append the
-topic's stable hash to the hosted KB URL:
+To link a Help Link directly to a topic in an exported knowledge base, edit the
+help entry and choose **Topic in an exported knowledge base**. Enter the hosted
+KB URL and the topic ID shown in StructuredDocs. The final destination is
+assembled automatically in this form:
 
 ```text
 https://example.com/user-guide.html#topic-24
@@ -245,7 +247,10 @@ https://example.com/user-guide.html#topic-24
 the KB is opened, that topic is selected automatically. Republishing the
 collection does not change this stable topic link. Older links that use
 `#section-<publication-node-id>` continue to open the matching section within
-that specific export.
+that specific export. Choose **Static URL** instead when the destination should
+open exactly as entered. A fragment by itself, such as `#topic-24`, is not
+sufficient because it would target the current StructuredDocs page rather than
+the exported KB.
 
 ### Viewing feedback
 

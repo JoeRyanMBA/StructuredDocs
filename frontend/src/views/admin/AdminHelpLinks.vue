@@ -101,9 +101,52 @@
               placeholder="Explain the feature. Shown when the user clicks the info icon."></textarea>
           </div>
           <div class="mb-3">
-            <label class="form-label">Knowledge Base URL <span class="text-muted">(optional)</span></label>
-            <input v-model="form.kb_url" class="form-control" type="url"
-              placeholder="https://… — shows a 'Learn More' button in the help popup" />
+            <label class="form-label">Learn More destination <span class="text-muted">(optional)</span></label>
+            <div class="destination-options">
+              <label>
+                <input v-model="linkDestinationType" type="radio" value="static" />
+                Static URL
+              </label>
+              <label>
+                <input v-model="linkDestinationType" type="radio" value="topic" />
+                Topic in an exported knowledge base
+              </label>
+            </div>
+
+            <div v-if="linkDestinationType === 'static'">
+              <input
+                v-model.trim="form.kb_url"
+                class="form-control"
+                type="url"
+                placeholder="https://example.com/help/article"
+                aria-label="Static Learn More URL"
+              />
+              <small class="form-text text-muted">Opens this full URL exactly as entered.</small>
+            </div>
+            <div v-else class="topic-link-fields">
+              <input
+                v-model.trim="kbTopicBaseUrl"
+                class="form-control"
+                type="url"
+                placeholder="https://example.com/user-guide.html"
+                aria-label="Knowledge base URL"
+              />
+              <div class="topic-id-field">
+                <span>#topic-</span>
+                <input
+                  v-model="kbTopicId"
+                  type="number"
+                  min="1"
+                  step="1"
+                  placeholder="48"
+                  aria-label="StructuredDocs topic ID"
+                />
+              </div>
+              <small class="form-text text-muted">
+                Enter the hosted KB URL and the topic ID shown in StructuredDocs.
+              </small>
+              <code v-if="composedTopicUrl" class="composed-url">{{ composedTopicUrl }}</code>
+            </div>
           </div>
           <div v-if="saveError" class="alert alert-danger py-2">{{ saveError }}</div>
         </div>
@@ -138,6 +181,9 @@ export default {
       // edit modal
       editing: null,    // the row being edited
       form: { title: '', description: '', kb_url: '' },
+      linkDestinationType: 'static',
+      kbTopicBaseUrl: '',
+      kbTopicId: '',
       saving: false,
       saveError: null,
     }
@@ -150,6 +196,10 @@ export default {
         link: this.linksByKey[entry.key] || null,
         saving: !!this.rowSaving[entry.key],
       }))
+    },
+    composedTopicUrl() {
+      if (!this.kbTopicBaseUrl || !this.kbTopicId) return ''
+      return `${this.kbTopicBaseUrl.split('#')[0]}#topic-${this.kbTopicId}`
     },
   },
 
@@ -198,6 +248,16 @@ export default {
         description: row.link ? row.link.description : '',
         kb_url: row.link ? row.link.kb_url : '',
       }
+      const topicMatch = this.form.kb_url.match(/^(.*)#topic-(\d+)$/)
+      if (topicMatch) {
+        this.linkDestinationType = 'topic'
+        this.kbTopicBaseUrl = topicMatch[1]
+        this.kbTopicId = topicMatch[2]
+      } else {
+        this.linkDestinationType = 'static'
+        this.kbTopicBaseUrl = ''
+        this.kbTopicId = ''
+      }
       this.saveError = null
     },
 
@@ -210,6 +270,14 @@ export default {
       if (!this.form.title.trim()) {
         this.saveError = 'Title is required.'
         return
+      }
+      if (this.linkDestinationType === 'topic') {
+        const topicId = Number(this.kbTopicId)
+        if (!this.kbTopicBaseUrl || !Number.isInteger(topicId) || topicId < 1) {
+          this.saveError = 'Enter both the hosted knowledge-base URL and a valid topic ID, or switch to Static URL.'
+          return
+        }
+        this.form.kb_url = this.composedTopicUrl
       }
       this.saving = true
       try {
@@ -248,6 +316,54 @@ h1 { margin-bottom: 4px; }
 
 .loading, .error { padding: 24px 0; color: #6c757d; }
 .error { color: #dc3545; }
+
+.destination-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: .65rem;
+}
+
+.destination-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  font-weight: 400;
+}
+
+.topic-link-fields {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+}
+
+.topic-id-field {
+  display: flex;
+  align-items: center;
+  width: 12rem;
+  overflow: hidden;
+  border: 1px solid #ced4da;
+  border-radius: .375rem;
+}
+
+.topic-id-field span {
+  padding: .375rem 0 .375rem .65rem;
+  color: #6c757d;
+  background: #f8f9fa;
+}
+
+.topic-id-field input {
+  width: 100%;
+  min-width: 0;
+  padding: .375rem .65rem .375rem 0;
+  border: 0;
+  outline: 0;
+}
+
+.composed-url {
+  overflow-wrap: anywhere;
+  color: #495057;
+}
 
 /* Main table */
 .locations-table {
