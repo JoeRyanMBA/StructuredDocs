@@ -529,6 +529,34 @@ def test_mobile_kb_has_previous_and_next_topic_navigation(monkeypatch):
     assert 'disabled>Next topic</button>' in html
 
 
+def test_mobile_kb_supports_stable_topic_hash_deep_links(monkeypatch):
+    monkeypatch.setattr(kb_generator_module, 'get_export_branding_settings', lambda: {
+        'brand_name': 'Acme',
+        'html_logo': '',
+        'html_primary_color': '#005a9c',
+        'html_accent_color': '#112E51',
+    })
+    monkeypatch.setattr(kb_generator_module, 'convert_markdown_to_html', lambda content: content)
+    tree = [{
+        'id': 91,
+        'topic_id': 24,
+        'title': 'Administrative Features',
+        'content': 'Help content',
+        'children': [],
+    }]
+
+    html = kb_generator_module.generate_mobile_kb_html_inline(
+        types.SimpleNamespace(title='Knowledge Base', id=1), tree
+    )
+
+    assert 'id="section-91" class="content-section" data-topic-id="24"' in html
+    assert "if (value.startsWith('topic-'))" in html
+    assert "section.dataset.topicId === topicId" in html
+    assert "'#topic-' + encodeURIComponent(topicId)" in html
+    assert 'resolveSectionId(window.location.hash)' in html
+    assert "window.addEventListener('hashchange'" in html
+
+
 def test_clicking_parent_topic_opens_content_and_expands_nested_menu(monkeypatch):
     monkeypatch.setattr(kb_generator_module, 'get_export_branding_settings', lambda: {
         'brand_name': 'Acme',
