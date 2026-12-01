@@ -9,11 +9,20 @@
           </div>
           <div class="session-modal-body">
             <p>{{ expired ? 'Your session has expired.' : 'Your session will expire in' }}</p>
-            <div class="session-countdown">{{ formattedTime }}</div>
-            <p class="session-hint">Would you like to stay logged in?</p>
+            <div v-if="!expired" class="session-countdown">{{ formattedTime }}</div>
+            <p class="session-hint">
+              {{ expired ? 'Please sign in again to continue.' : 'Would you like to stay logged in?' }}
+            </p>
+            <p v-if="extensionError" class="session-error" role="alert">{{ extensionError }}</p>
           </div>
           <div class="session-modal-footer">
-            <button class="btn btn-primary" @click="$emit('extend')">Stay Logged In</button>
+            <button
+              class="btn btn-primary"
+              :disabled="extensionPending"
+              @click="expired ? $emit('logout') : $emit('extend')"
+            >
+              {{ expired ? 'Continue to Sign In' : extensionPending ? 'Continuing...' : 'Stay Logged In' }}
+            </button>
             <button class="btn btn-outline-secondary" @click="$emit('logout')">Log Out Now</button>
           </div>
         </div>
@@ -37,6 +46,14 @@ export default {
     expired: {
       type: Boolean,
       default: false,
+    },
+    extensionPending: {
+      type: Boolean,
+      default: false,
+    },
+    extensionError: {
+      type: String,
+      default: '',
     },
   },
   emits: ['extend', 'logout'],
@@ -114,6 +131,11 @@ export default {
   margin-top: 0.25rem;
   font-size: 0.9rem;
   color: #6c757d;
+}
+
+.session-error {
+  margin-top: 0.75rem !important;
+  color: var(--error-dark-red) !important;
 }
 
 .session-modal-footer {
