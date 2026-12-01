@@ -154,8 +154,8 @@ export default {
         },
         {
           name: 'Deactivate',
-          classes: 'btn btn-deactivate',
-          text: 'Deactivate',
+          classes: 'btn-icon btn-deactivate',
+          text: '',
           icon: 'bi bi-pause-fill',
           stylesheet: 'assets/style.css (.btn-deactivate)',
           usedIn: [
@@ -163,8 +163,8 @@ export default {
             'NotificationManagement.vue (deactivate notification)'
           ],
           exampleTag: 'button',
-          exampleClasses: 'btn btn-deactivate',
-          exampleBind: { type: 'button' }
+          exampleClasses: 'btn-icon btn-deactivate',
+          exampleBind: { type: 'button', title: 'Deactivate', 'aria-label': 'Deactivate' }
         },
         {
           name: 'Info',

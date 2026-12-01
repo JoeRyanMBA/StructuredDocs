@@ -65,25 +65,23 @@
                   v-if="user.active"
                   type="button"
                   @click="deactivateUser(user)"
-                  class="btn btn-deactivate btn-sm"
+                  class="btn-icon btn-deactivate"
                   :disabled="user.role === 'admin' && adminCount <= 1"
                   title="Deactivate user"
                   aria-label="Deactivate user"
                 >
                   <i class="bi bi-pause-fill" aria-hidden="true"></i>
-                  <span>Deactivate</span>
                 </button>
                 <button 
                   v-else
                   type="button"
                   @click="reactivateUser(user)" 
-                  class="btn btn-success btn-sm"
+                  class="btn-icon btn-success"
                   :disabled="loading"
                   title="Reactivate user"
                   aria-label="Reactivate user"
                 >
                   <i class="bi bi-person-check" aria-hidden="true"></i>
-                  <span>Reactivate</span>
                 </button>
               </div>
             </td>
@@ -865,10 +863,6 @@ td:nth-child(5) {
 
 .btn-icon.btn-danger:hover:not(:disabled) {
   background-color: #c82333;
-}
-
-.action-buttons .btn-sm {
-  gap: 0.35rem;
 }
 
 @media (max-width: 768px) {

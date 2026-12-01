@@ -64,12 +64,14 @@ test('every Vue button class is represented in Button Catalog', async () => {
 test('real deactivate actions use the cataloged non-trash button', () => {
   for (const [name, source] of [['UserManagement', userManagement], ['NotificationManagement', notifications]]) {
     const matches = template(source).match(/<button\b[^>]*(?:btn-deactivate|btn-success)[^>]*>[\s\S]*?<\/button>/g) || []
-    const deactivate = matches.find(button => /Deactivate/i.test(button))
+    const deactivate = matches.find(button => /:aria-label=.*Deactivate|aria-label="Deactivate/i.test(button))
     assert.ok(deactivate, `${name} should render a Deactivate action`)
+    assert.match(deactivate, /btn-icon/)
     assert.match(deactivate, /bi-pause-fill/)
     assert.doesNotMatch(deactivate, /bi-trash/)
+    assert.doesNotMatch(deactivate, /<span>\s*Deactivate\s*<\/span>/)
   }
 
   assert.match(catalog, /name: 'Deactivate'/)
-  assert.match(catalog, /classes: 'btn btn-deactivate'/)
+  assert.match(catalog, /classes: 'btn-icon btn-deactivate'/)
 })

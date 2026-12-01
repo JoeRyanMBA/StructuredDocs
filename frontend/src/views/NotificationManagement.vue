@@ -89,7 +89,7 @@
                   <button
                     type="button"
                     @click="toggleNotification(notification)"
-                    class="btn btn-sm"
+                    class="btn-icon"
                     :class="notification.is_active ? 'btn-deactivate' : 'btn-success'"
                     :title="notification.is_active ? 'Deactivate notification' : 'Activate notification'"
                     :aria-label="notification.is_active ? 'Deactivate notification' : 'Activate notification'"
@@ -98,7 +98,6 @@
                       :class="['bi', notification.is_active ? 'bi-pause-fill' : 'bi-person-check']"
                       aria-hidden="true"
                     ></i>
-                    <span>{{ notification.is_active ? 'Deactivate' : 'Activate' }}</span>
                   </button>
                   <button
                     type="button"
@@ -249,7 +248,6 @@ export default {
 .status-badge.active { background-color: var(--success-light-green); color: var(--success-dark-green); }
 .status-badge.inactive { background-color: var(--extended-lavender-gray); color: var(--text-medium-gray); }
 .notification-actions { display: flex; gap: 0.5rem; align-items: center; justify-content: center; }
-.notification-actions .btn { gap: 0.35rem; }
 .btn-icon {
   width: 32px;
   height: 32px;
