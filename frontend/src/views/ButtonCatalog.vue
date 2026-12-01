@@ -25,7 +25,11 @@
           <tbody>
             <tr v-for="row in filteredRows" :key="row.name">
               <td>
-                <component :is="row.exampleTag" v-bind="row.exampleBind" :class="row.classes">
+                <component
+                  :is="row.exampleTag"
+                  v-bind="row.exampleBind"
+                  :class="row.exampleClasses || row.classes"
+                >
                   <template #default>
                     <template v-if="row.exampleRender === 'IconPlus'">
                       <div class="iconplus-preview-icon">
@@ -96,6 +100,7 @@ export default {
     return {
       filter: '',
       recentlyStandardizedNames: [
+        'Deactivate',
         'Warning',
         'Segmented Control',
         'Button Group (equal width)',
@@ -145,6 +150,20 @@ export default {
             'AllTagsView.vue (Delete)'
           ],
           exampleTag: 'button',
+          exampleBind: { type: 'button' }
+        },
+        {
+          name: 'Deactivate',
+          classes: 'btn btn-deactivate',
+          text: 'Deactivate',
+          icon: 'bi bi-pause-fill',
+          stylesheet: 'assets/style.css (.btn-deactivate)',
+          usedIn: [
+            'UserManagement.vue (deactivate user)',
+            'NotificationManagement.vue (deactivate notification)'
+          ],
+          exampleTag: 'button',
+          exampleClasses: 'btn btn-deactivate',
           exampleBind: { type: 'button' }
         },
         {
@@ -473,6 +492,139 @@ export default {
             'CollectionsDashboard.vue (empty states)'
           ],
           exampleTag: 'button',
+          exampleBind: { type: 'button' }
+        },
+        {
+          name: 'Native / page-scoped',
+          classes: 'Unclassed Vue button (native or page-scoped styles)',
+          text: 'Native action',
+          icon: '',
+          stylesheet: 'Owning Vue SFC',
+          usedIn: [
+            'ArchiveToggleButton.vue, CollectionTopicPane.vue, TagEditor.vue',
+            'AllImagesView.vue, BulkReviewPortal.vue, PublicationView.vue',
+            'ReviewPortal.vue, SnippetsLibrary.vue, TopicsListView.vue',
+            'admin/AdminBugs.vue, admin/AdminFeedback.vue'
+          ],
+          coversUnclassed: true,
+          exampleTag: 'button',
+          exampleClasses: 'btn btn-secondary',
+          exampleBind: { type: 'button' }
+        },
+        {
+          name: 'Bootstrap outline variants',
+          classes: 'btn-outline-danger btn-outline-primary btn-outline-secondary',
+          text: 'Outline action',
+          icon: 'bi bi-box-arrow-up-right',
+          stylesheet: 'Bootstrap plus assets/style.css where overridden',
+          usedIn: [
+            'ReviewDiffEditor.vue, SequentialReviewModal.vue, SessionTimeoutModal.vue',
+            'LimitsModal.vue, IncorporateFeedback.vue, AuditLogView.vue'
+          ],
+          exampleTag: 'button',
+          exampleClasses: 'btn btn-outline-secondary',
+          exampleBind: { type: 'button' }
+        },
+        {
+          name: 'Tertiary and compact controls',
+          classes: 'btn-tertiary btn-xs btn-compact w-full w-100 px-4 py-2 font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500',
+          text: 'Tertiary',
+          icon: '',
+          stylesheet: 'VariableSelectionModal.vue and owning page styles',
+          usedIn: [
+            'VariableSelectionModal.vue',
+            'PublishMobileKB.vue and Login.vue'
+          ],
+          exampleTag: 'button',
+          exampleClasses: 'btn btn-secondary btn-sm',
+          exampleBind: { type: 'button' }
+        },
+        {
+          name: 'Close and dismissal controls',
+          classes: 'plain-close close-btn btn-close message-close-btn close-error toast-close chip-remove',
+          text: '×',
+          icon: '',
+          stylesheet: 'assets/style.css, modal.css, and owning Vue SFCs',
+          usedIn: [
+            'Application modals and dialogs',
+            'UserManagement.vue, Toast.vue, TagEditor.vue, admin pages'
+          ],
+          exampleTag: 'button',
+          exampleClasses: 'plain-close close-btn',
+          exampleBind: { type: 'button', title: 'Close' }
+        },
+        {
+          name: 'Editor and rich-text controls',
+          classes: 'toolbar-btn dropdown-btn dropdown-item toolbar-icon md-btn rte-image-resize-handle',
+          text: 'Editor tool',
+          icon: 'bi bi-type-bold',
+          stylesheet: 'RichTextEditor.vue, CompactToolbar.vue, SnippetsLibrary.vue',
+          usedIn: [
+            'RichTextEditor.vue, CompactToolbar.vue, HeaderBar.vue',
+            'SnippetsLibrary.vue'
+          ],
+          exampleTag: 'button',
+          exampleClasses: 'btn btn-secondary',
+          exampleBind: { type: 'button' }
+        },
+        {
+          name: 'Navigation and utility controls',
+          classes: 'nav-btn page-link tab-btn expand-btn hamburger-btn mobile-only scroll-btn up down help-icon-btn icon-btn topic-btn left right back-btn password-toggle usage-badge no-print',
+          text: 'Navigate',
+          icon: 'bi bi-chevron-right',
+          stylesheet: 'Owning Vue SFCs',
+          usedIn: [
+            'CalendarWidget.vue, AuditLogView.vue, Reviews.vue, ReviewsListView.vue',
+            'HeaderBar.vue, NotificationTicker.vue, HelpIcon.vue',
+            'PublicationNodeView.vue, OrganizeTopicNode.vue, Login pages',
+            'ProjectTimelineView.vue, UsageBadge.vue'
+          ],
+          exampleTag: 'button',
+          exampleClasses: 'btn btn-secondary',
+          exampleBind: { type: 'button' }
+        },
+        {
+          name: 'Admin and feedback actions',
+          classes: 'asset-select-btn initial-value-remove feedback-btn bug-btn toggle-btn link-btn small secondary primary-btn secondary-btn btn-approve btn-reject btn-delete edit-inline-btn reset-branding-btn asset-delete-btn add-feedback-btn add-reviewer-btn start-seq-btn remove-reviewer-btn me-2 me-3 ms-2',
+          text: 'Action',
+          icon: 'bi bi-lightning-charge',
+          stylesheet: 'Owning admin, feedback, review, and task Vue SFCs',
+          usedIn: [
+            'AdminSettings.vue, AdminVariablesView.vue, FeedbackWidget.vue',
+            'AdminHelpLinks.vue, AdminFindReplace.vue, Reviews.vue',
+            'AllTasksView.vue, ReviewPortal.vue, SequentialReviewModal.vue'
+          ],
+          exampleTag: 'button',
+          exampleClasses: 'btn btn-primary',
+          exampleBind: { type: 'button' }
+        },
+        {
+          name: 'Import, organization, and publication controls',
+          classes: 'clear-btn import-btn form-button collection-bulk-btn move-btn outline-toggle export-btn refresh-btn print-btn btn-export btn-preview btn-refresh mobile-kb-btn view-all-link publish-btn configure-vars publish-html publish-pdf publish-btn-disabled',
+          text: 'Page action',
+          icon: 'bi bi-lightning-charge',
+          stylesheet: 'Owning import, organize, collection, and publication Vue SFCs',
+          usedIn: [
+            'ImportView.vue, ImportReviewView.vue, Organize.vue, Collections.vue',
+            'PublishPDFView.vue, PublishMobileKB.vue, PublicationView.vue',
+            'CollectionTree.vue'
+          ],
+          exampleTag: 'button',
+          exampleClasses: 'btn btn-primary',
+          exampleBind: { type: 'button' }
+        },
+        {
+          name: 'Tag and media selection controls',
+          classes: 'remove-tag-btn btn-overlay',
+          text: 'Manage selection',
+          icon: 'bi bi-x-circle',
+          stylesheet: 'AllTasksView.vue and AllImagesView.vue',
+          usedIn: [
+            'AllTasksView.vue (remove tag)',
+            'AllImagesView.vue (image overlay action)'
+          ],
+          exampleTag: 'button',
+          exampleClasses: 'btn btn-secondary',
           exampleBind: { type: 'button' }
         }
       ]
