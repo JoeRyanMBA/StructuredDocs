@@ -206,7 +206,15 @@ Open **Admin > Audit Log** to review the recorded create, update, and delete act
 
 ### Find and replace text
 
-Open **Admin > Find & Replace** to search and replace text across editable content. Review the matches and replacement scope carefully before applying a change.
+Open **Admin** on the dashboard and choose **Find & Replace** to search and
+replace text across supported editable fields. Review the matches and
+replacement scope carefully before applying a change: a selected result
+represents a field, and all matching occurrences in that field are replaced.
+Changes cannot be undone from the page.
+
+See the [Find & Replace Guide](find-and-replace-guide.md) for the supported
+fields, Python regular-expression options, examples, HTML warnings, and
+troubleshooting.
 
 ### View system limits
 
