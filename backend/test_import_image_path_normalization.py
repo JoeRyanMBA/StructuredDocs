@@ -139,6 +139,36 @@ def test_convert_markdown_to_html_unescapes_escaped_dollar_signs():
     assert '$5 and $6' in html
 
 
+def test_convert_markdown_to_html_coalesces_soft_wrapped_paragraph_lines():
+    html = convert_markdown_to_html(
+        'First line of one paragraph.\n'
+        'Second line of the same paragraph.\n\n'
+        'Next paragraph.'
+    )
+
+    assert html == (
+        '<p>First line of one paragraph. Second line of the same paragraph.</p>\n'
+        '<p>Next paragraph.</p>'
+    )
+
+
+def test_convert_markdown_to_html_preserves_wrapped_list_item_text():
+    html = convert_markdown_to_html(
+        '- First part of the item\n'
+        '  continuation of the item\n'
+        '- Next item'
+    )
+
+    assert '<li>First part of the item continuation of the item</li>' in html
+    assert html.count('<ul>') == 1
+
+
+def test_convert_markdown_to_html_preserves_explicit_markdown_line_breaks():
+    html = convert_markdown_to_html('First line  \nSecond line')
+
+    assert html == '<p>First line<br/> Second line</p>'
+
+
 def test_convert_markdown_to_html_resolves_canonical_import_paths_without_leading_slash(tmp_path, monkeypatch):
     storage_root = tmp_path / 'custom-images'
     storage_root.mkdir()
