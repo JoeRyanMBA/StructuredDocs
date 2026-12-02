@@ -1,6 +1,6 @@
 <template>
   <div>
-    <h1>Create Project</h1>
+    <h1>Create Project <HelpIcon feature="projects.create" /></h1>
     <p>This is a placeholder page for creating a new project.</p>
   </div>
 </template>

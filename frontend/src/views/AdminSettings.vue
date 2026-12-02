@@ -1,6 +1,6 @@
 <template>
   <section class="admin-settings-page">
-    <h1>Export Branding Settings</h1>
+    <h1>Export Branding Settings <HelpIcon feature="admin.export-branding" /></h1>
     <p class="subtitle">Configure logo and styling defaults used by PDF and HTML publication exports.</p>
 
     <div v-if="loading" class="status loading">Loading settings...</div>

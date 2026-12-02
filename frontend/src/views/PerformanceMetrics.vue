@@ -1,7 +1,7 @@
 <template>
   <div class="performance-metrics">
     <div class="header">
-      <h2>Performance Metrics</h2>
+      <h2>Performance Metrics <HelpIcon feature="admin.metrics" /></h2>
       <div class="header-actions">
         <button @click="refreshMetrics" class="btn btn-primary" :disabled="loading">
           <span class="icon">🔄</span>

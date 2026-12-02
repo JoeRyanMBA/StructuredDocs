@@ -1,7 +1,7 @@
 <template>
   <div class="create-notification-view">
     
-    <h1>Create Notification</h1>
+    <h1>Create Notification <HelpIcon feature="admin.notifications-create" /></h1>
     <form @submit.prevent="submitNotification">
       <div class="form-group">
         <label for="title">Title</label>

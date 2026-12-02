@@ -59,7 +59,7 @@ jobs:
           [[ "$VPS_HOST" == "95.216.122.195" ]] || { echo "VPS_HOST does not match the configured VPS."; exit 1; }
           [[ "${VPS_PORT:-22}" == "30333" ]] || { echo "VPS_PORT does not match the configured SSH port."; exit 1; }
           PORT="${VPS_PORT:-22}"
-          SSH_CMD="ssh -i $HOME/.ssh/id_ed25519 -p $PORT -o ServerAliveInterval=30 -o ServerAliveCountMax=10"
+          SSH_CMD="ssh -i $HOME/.ssh/id_ed25519 -p $PORT -o ServerAliveInterval=10 -o ServerAliveCountMax=30"
 
           # Server-local files (.env, compose file, data) must survive --delete.
           rsync -az --delete --omit-dir-times --no-perms -e "$SSH_CMD" \

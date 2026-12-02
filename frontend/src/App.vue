@@ -29,6 +29,8 @@
       :show="sessionWarning"
       :secondsRemaining="sessionSecondsRemaining"
       :expired="sessionExpired"
+      :extensionPending="sessionExtensionPending"
+      :extensionError="sessionExtensionError"
       @extend="sessionExtend"
       @logout="sessionLogout"
     />
@@ -49,11 +51,23 @@ import { apiGet, apiRequest } from '@/api/base.js'
 export default {
   components: { Sidebar, HeaderBar, NotificationTicker, FeedbackWidget, ToastContainer, VersionFooter, SessionTimeoutModal },
   setup() {
-    const { showWarning, secondsRemaining, sessionExpired, startWatcher, stopWatcher, extendSession, performLogout } = useSessionTimeout()
+    const {
+      showWarning,
+      secondsRemaining,
+      sessionExpired,
+      extensionPending,
+      extensionError,
+      startWatcher,
+      stopWatcher,
+      extendSession,
+      performLogout,
+    } = useSessionTimeout()
     return {
       sessionWarning: showWarning,
       sessionSecondsRemaining: secondsRemaining,
       sessionExpired,
+      sessionExtensionPending: extensionPending,
+      sessionExtensionError: extensionError,
       sessionExtend: extendSession,
       sessionLogout: performLogout,
       startSessionWatcher: startWatcher,

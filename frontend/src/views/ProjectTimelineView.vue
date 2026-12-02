@@ -12,7 +12,7 @@
         <div class="tl-header-left">
           <button class="back-btn" @click="$router.back()">← Back</button>
           <div>
-            <h1>{{ project.name }}</h1>
+            <h1>{{ project.name }} <HelpIcon feature="projects.timeline" /></h1>
             <p v-if="project.description" class="project-desc">{{ project.description }}</p>
           </div>
           <span :class="['status-badge', `status-${project.status}`]">{{ project.status }}</span>

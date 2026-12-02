@@ -1,6 +1,6 @@
 <template>
   <section class="admin-page">
-    <h1>Help Links</h1>
+    <h1>Help Links <HelpIcon feature="admin.help-links" /></h1>
     <p class="subtitle">
       Every location in the app where a <i class="bi bi-info-circle"></i> help icon can appear is listed below.
       Click <i class="bi bi-pencil-square"></i> to add a description (and optional KB link), then toggle the row on to show the icon to users.
@@ -101,9 +101,61 @@
               placeholder="Explain the feature. Shown when the user clicks the info icon."></textarea>
           </div>
           <div class="mb-3">
-            <label class="form-label">Knowledge Base URL <span class="text-muted">(optional)</span></label>
-            <input v-model="form.kb_url" class="form-control" type="url"
-              placeholder="https://… — shows a 'Learn More' button in the help popup" />
+            <label class="form-label">Learn More destination <span class="text-muted">(optional)</span></label>
+            <div class="destination-options">
+              <label>
+                <input v-model="linkDestinationType" type="radio" value="static" />
+                Static URL
+              </label>
+              <label>
+                <input v-model="linkDestinationType" type="radio" value="topic" />
+                Topic in an exported knowledge base
+              </label>
+            </div>
+
+            <div v-if="linkDestinationType === 'static'">
+              <input
+                v-model.trim="form.kb_url"
+                class="form-control"
+                type="url"
+                placeholder="https://example.com/help/article"
+                aria-label="Static Learn More URL"
+              />
+              <small class="form-text text-muted">Opens this full URL exactly as entered.</small>
+            </div>
+            <div v-else class="topic-link-fields">
+              <input
+                v-model.trim="kbTopicBaseUrl"
+                class="form-control"
+                type="url"
+                placeholder="https://example.com/knowledge-base"
+                aria-label="Knowledge base location URL"
+              />
+              <div class="topic-path-fields">
+                <input
+                  v-model="kbCollectionId"
+                  type="number"
+                  min="1"
+                  step="1"
+                  placeholder="Collection ID"
+                  aria-label="StructuredDocs collection ID"
+                />
+                <span>/</span>
+                <input
+                  v-model="kbTopicId"
+                  type="number"
+                  min="1"
+                  step="1"
+                  placeholder="Topic ID"
+                  aria-label="StructuredDocs topic ID"
+                />
+                <span>.html</span>
+              </div>
+              <small class="form-text text-muted">
+                Enter the hosted KB location URL, collection ID, and topic ID shown in StructuredDocs.
+              </small>
+              <code v-if="composedTopicUrl" class="composed-url">{{ composedTopicUrl }}</code>
+            </div>
           </div>
           <div v-if="saveError" class="alert alert-danger py-2">{{ saveError }}</div>
         </div>
@@ -124,6 +176,7 @@ import { getAdminHelpLinks, createHelpLink, updateHelpLink } from '@/api/helpLin
 import { toFriendlyAuthError } from '@/api/base.js'
 import { toast } from '@/composables/useToast'
 import { HELP_FEATURE_KEYS, HELP_KEY_MAP } from '@/config/helpFeatureKeys'
+import { composeCanonicalTopicUrl, parseCanonicalTopicUrl } from '@/utils/helpLinkUrls'
 
 export default {
   name: 'AdminHelpLinks',
@@ -138,6 +191,10 @@ export default {
       // edit modal
       editing: null,    // the row being edited
       form: { title: '', description: '', kb_url: '' },
+      linkDestinationType: 'static',
+      kbTopicBaseUrl: '',
+      kbCollectionId: '',
+      kbTopicId: '',
       saving: false,
       saveError: null,
     }
@@ -150,6 +207,9 @@ export default {
         link: this.linksByKey[entry.key] || null,
         saving: !!this.rowSaving[entry.key],
       }))
+    },
+    composedTopicUrl() {
+      return composeCanonicalTopicUrl(this.kbTopicBaseUrl, this.kbCollectionId, this.kbTopicId)
     },
   },
 
@@ -198,6 +258,18 @@ export default {
         description: row.link ? row.link.description : '',
         kb_url: row.link ? row.link.kb_url : '',
       }
+      const topicDestination = parseCanonicalTopicUrl(this.form.kb_url)
+      if (topicDestination) {
+        this.linkDestinationType = 'topic'
+        this.kbTopicBaseUrl = topicDestination.baseUrl
+        this.kbCollectionId = topicDestination.collectionId
+        this.kbTopicId = topicDestination.topicId
+      } else {
+        this.linkDestinationType = 'static'
+        this.kbTopicBaseUrl = ''
+        this.kbCollectionId = ''
+        this.kbTopicId = ''
+      }
       this.saveError = null
     },
 
@@ -210,6 +282,16 @@ export default {
       if (!this.form.title.trim()) {
         this.saveError = 'Title is required.'
         return
+      }
+      if (this.linkDestinationType === 'topic') {
+        const collectionId = Number(this.kbCollectionId)
+        const topicId = Number(this.kbTopicId)
+        if (!this.kbTopicBaseUrl || !Number.isInteger(collectionId) || collectionId < 1 ||
+            !Number.isInteger(topicId) || topicId < 1) {
+          this.saveError = 'Enter the hosted knowledge-base URL and valid collection and topic IDs, or switch to Static URL.'
+          return
+        }
+        this.form.kb_url = this.composedTopicUrl
       }
       this.saving = true
       try {
@@ -248,6 +330,54 @@ h1 { margin-bottom: 4px; }
 
 .loading, .error { padding: 24px 0; color: #6c757d; }
 .error { color: #dc3545; }
+
+.destination-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: .65rem;
+}
+
+.destination-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  font-weight: 400;
+}
+
+.topic-link-fields {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+}
+
+.topic-path-fields {
+  display: flex;
+  align-items: center;
+  width: min(100%, 18rem);
+  overflow: hidden;
+  border: 1px solid #ced4da;
+  border-radius: .375rem;
+}
+
+.topic-path-fields span {
+  padding: .375rem .35rem;
+  color: #6c757d;
+  background: #f8f9fa;
+}
+
+.topic-path-fields input {
+  width: 100%;
+  min-width: 0;
+  padding: .375rem .65rem;
+  border: 0;
+  outline: 0;
+}
+
+.composed-url {
+  overflow-wrap: anywhere;
+  color: #495057;
+}
 
 /* Main table */
 .locations-table {

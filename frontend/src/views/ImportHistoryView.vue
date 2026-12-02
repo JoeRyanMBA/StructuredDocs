@@ -1,7 +1,7 @@
 <template>
   <div class="import-history">
     <div class="history-header">
-      <h2>Import History</h2>
+      <h2>Import History <HelpIcon feature="import.history" /></h2>
       <router-link :to="{ name: 'Collections' }" class="collections-link">Go to Collections</router-link>
     </div>
     

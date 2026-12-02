@@ -51,8 +51,10 @@ Object.assign(globalThis.collectionPublishingTest, {
 const { useCollectionPublishing } = await loadModule('../src/composables/useCollectionPublishing.js', `
   const { ref, savePublication, downloadMobileKnowledgeBase, downloadPublicationPdf, toast } = globalThis.collectionPublishingTest;
 `)
+const topicTreeSelection = await import('../src/utils/topicTreeSelection.js')
 Object.assign(globalThis.collectionPublishingTest, {
   useCollectionPublishing,
+  ...topicTreeSelection,
   draggable: {
     props: ['list'],
     setup: (props, { slots }) => () => h('div', props.list.map(element => slots.item({ element }))),
@@ -73,8 +75,11 @@ const organizeSource = await readFile(new URL('../src/views/Organize.vue', impor
 const { descriptor } = parse(organizeSource)
 const organizeScript = `
   const CollectionTree = {}, TopicItem = {}, draggable = {}, VariableSelectionModal = {},
-    TagEditor = {}, OrganizeTopicNode = {}, CollectionTopicPane = {}, HelpIcon = {};
-  const { toast } = globalThis.collectionPublishingTest;
+    TagEditor = {}, OrganizeTopicNode = {}, CollectionTopicPane = {},
+    TopicTreeTransferModal = {}, HelpIcon = {};
+  const {
+    toast, containsTopic, flattenTopicTree, getSelectedRootTopics, getTopicSubtreeDepth
+  } = globalThis.collectionPublishingTest;
   ${descriptor.script.content.replace(/^import .*$/gm, '')}
 `
 const { default: organize } = await import(`data:text/javascript;base64,${Buffer.from(organizeScript).toString('base64')}`)

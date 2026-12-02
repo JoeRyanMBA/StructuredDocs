@@ -43,7 +43,7 @@
     </CompactToolbar>
     
     <div class="dashboard-header">
-      <h1>Author Dashboard</h1>
+      <h1>Author Dashboard <HelpIcon feature="author.dashboard" /></h1>
       <p class="subtitle">Create and manage your content</p>
     </div>
 

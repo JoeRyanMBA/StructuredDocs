@@ -1,7 +1,7 @@
 <template>
   <div class="find-replace-page">
     <div class="page-header">
-      <h1>🔍 Find &amp; Replace</h1>
+      <h1>🔍 Find &amp; Replace <HelpIcon feature="admin.find-replace" /></h1>
       <p class="subtitle">Search and replace text across all user-editable content in the database.</p>
     </div>
 

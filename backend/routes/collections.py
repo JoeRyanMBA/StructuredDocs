@@ -1,11 +1,29 @@
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required
 from datetime import datetime, timezone, timedelta
+from collections import defaultdict
+import uuid
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from ..models import db, Collection, Topic, collection_topic_tree, Project, Publication, PublicationNode, build_variable_mapping_for_collection, substitute_variables_in_text
 from ..services.export_branding import get_export_branding_template_for_collection
 from ..utils.audit import log_audit
 
 collections_bp = Blueprint('collections', __name__, url_prefix='/api/collections')
+
+
+def _require_non_negative_int(value, field_name):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f'{field_name} must be a non-negative integer')
+    return value
+
+
+def _optional_int(value, field_name):
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f'{field_name} must be a positive integer or null')
+    return value
 
 @collections_bp.route('', methods=['GET'])
 @collections_bp.route('/', methods=['GET'])
@@ -226,6 +244,386 @@ def create_collection():
     db.session.commit()
     log_audit('create', 'collection', new_collection.id, details={'name': new_collection.name})
     return jsonify(new_collection.to_dict()), 201
+
+
+@collections_bp.route(
+    '/<int:source_collection_id>/topics/<int:topic_id>/transfer',
+    methods=['POST'],
+)
+@collections_bp.route('/topic-tree-transfer', methods=['POST'])
+@jwt_required()
+def transfer_topic_subtree(source_collection_id=None, topic_id=None):
+    """Atomically copy or move a topic subtree between collections.
+
+    The subtree is identified by the selected topic's row in the source
+    collection hierarchy. Exactly one of ``destination_collection_id`` or
+    ``new_collection`` must be supplied.
+    """
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON request body is required'}), 400
+
+    if source_collection_id is None:
+        try:
+            source_collection_id = _optional_int(
+                data.get('source_collection_id'),
+                'source_collection_id',
+            )
+            topic_id = _optional_int(data.get('root_topic_id'), 'root_topic_id')
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+        if source_collection_id is None or topic_id is None:
+            return jsonify({
+                'error': 'source_collection_id and root_topic_id are required'
+            }), 400
+
+    operation = data.get('operation')
+    if operation not in ('copy', 'move'):
+        return jsonify({'error': 'operation must be either "copy" or "move"'}), 400
+
+    destination_collection_id = data.get('destination_collection_id')
+    new_collection_data = data.get('new_collection')
+    if (destination_collection_id is None) == (new_collection_data is None):
+        return jsonify({
+            'error': 'Provide exactly one of destination_collection_id or new_collection'
+        }), 400
+
+    try:
+        destination_collection_id = (
+            _optional_int(destination_collection_id, 'destination_collection_id')
+            if destination_collection_id is not None else None
+        )
+        destination_parent_topic_id = _optional_int(
+            data.get('destination_parent_topic_id'),
+            'destination_parent_topic_id',
+        )
+        requested_position = data.get('destination_position')
+        if requested_position is not None:
+            requested_position = _require_non_negative_int(
+                requested_position, 'destination_position'
+            )
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    try:
+        # Lock the collection rows used by the operation. On databases that
+        # support row locks this serializes competing transfers into the same
+        # source or destination hierarchy.
+        source_collection = db.session.execute(
+            select(Collection)
+            .where(Collection.id == source_collection_id)
+            .with_for_update()
+        ).scalar_one_or_none()
+        if source_collection is None:
+            return jsonify({'error': 'Source collection not found'}), 404
+
+        destination_collection = None
+        destination_created = False
+        new_collection_args = None
+        if destination_collection_id is not None:
+            destination_collection = db.session.execute(
+                select(Collection)
+                .where(Collection.id == destination_collection_id)
+                .with_for_update()
+            ).scalar_one_or_none()
+            if destination_collection is None:
+                return jsonify({'error': 'Destination collection not found'}), 404
+            if destination_collection.id == source_collection.id:
+                return jsonify({
+                    'error': 'Source and destination collections must be different'
+                }), 400
+        else:
+            if not isinstance(new_collection_data, dict):
+                return jsonify({'error': 'new_collection must be an object'}), 400
+
+            name = new_collection_data.get('name')
+            form_number = new_collection_data.get('form_number')
+            if not isinstance(name, str) or not name.strip():
+                return jsonify({'error': 'New collection name is required'}), 400
+            if len(name.strip()) > 200:
+                return jsonify({'error': 'New collection name cannot exceed 200 characters'}), 400
+            if form_number is None:
+                form_number = f'AUTO-{uuid.uuid4().hex[:12].upper()}'
+            elif not isinstance(form_number, str) or not form_number.strip():
+                return jsonify({'error': 'New collection form_number must be a non-empty string'}), 400
+            if len(form_number.strip()) > 100:
+                return jsonify({'error': 'New collection form_number cannot exceed 100 characters'}), 400
+
+            description = new_collection_data.get('description')
+            if description is not None and not isinstance(description, str):
+                return jsonify({'error': 'New collection description must be a string or null'}), 400
+
+            try:
+                new_parent_id = _optional_int(
+                    new_collection_data.get(
+                        'parent_id',
+                        new_collection_data.get('parentId'),
+                    ),
+                    'new_collection.parent_id',
+                )
+                new_project_id = _optional_int(
+                    new_collection_data.get(
+                        'project_id',
+                        new_collection_data.get('projectId'),
+                    ),
+                    'new_collection.project_id',
+                )
+                new_collection_position = _require_non_negative_int(
+                    new_collection_data.get('position', 0),
+                    'new_collection.position',
+                )
+            except ValueError as exc:
+                return jsonify({'error': str(exc)}), 400
+
+            if db.session.execute(
+                select(Collection.id).where(Collection.form_number == form_number.strip())
+            ).first():
+                return jsonify({'error': 'A collection with that form_number already exists'}), 409
+            if new_parent_id is not None and db.session.get(Collection, new_parent_id) is None:
+                return jsonify({'error': 'New collection parent not found'}), 404
+            if new_project_id is not None and db.session.get(Project, new_project_id) is None:
+                return jsonify({'error': 'New collection project not found'}), 404
+
+            new_collection_args = {
+                'name': name.strip(),
+                'form_number': form_number.strip(),
+                'description': description,
+                'parent_id': new_parent_id,
+                'project_id': new_project_id,
+                'position': new_collection_position,
+            }
+
+        source_rows = db.session.execute(
+            select(collection_topic_tree)
+            .where(collection_topic_tree.c.collection_id == source_collection_id)
+            .order_by(
+                collection_topic_tree.c.position,
+                collection_topic_tree.c.topic_id,
+            )
+            .with_for_update()
+        ).mappings().all()
+
+        selected_rows = [row for row in source_rows if row['topic_id'] == topic_id]
+        if not selected_rows:
+            return jsonify({'error': 'Selected topic is not assigned to the source collection'}), 404
+        if len(selected_rows) != 1:
+            return jsonify({
+                'error': 'Source collection hierarchy contains duplicate assignments for the selected topic'
+            }), 409
+
+        children_by_parent = defaultdict(list)
+        for row in source_rows:
+            children_by_parent[row['parent_topic_id']].append(row)
+        for children in children_by_parent.values():
+            children.sort(key=lambda row: (row['position'], row['topic_id']))
+
+        # Capture hierarchy and order before destination rows are changed.
+        subtree_rows = []
+        subtree_topic_ids = set()
+
+        def collect_subtree(current_topic_id):
+            if current_topic_id in subtree_topic_ids:
+                raise ValueError('cycle or duplicate assignment')
+            subtree_topic_ids.add(current_topic_id)
+            subtree_rows.append(current_topic_id)
+            for child_row in children_by_parent.get(current_topic_id, []):
+                collect_subtree(child_row['topic_id'])
+
+        try:
+            collect_subtree(topic_id)
+        except ValueError:
+            return jsonify({
+                'error': 'Source collection hierarchy contains a cycle or duplicate assignment'
+            }), 409
+
+        if destination_collection_id is not None:
+            destination_rows = db.session.execute(
+                select(collection_topic_tree)
+                .where(collection_topic_tree.c.collection_id == destination_collection_id)
+                .order_by(
+                    collection_topic_tree.c.position,
+                    collection_topic_tree.c.topic_id,
+                )
+                .with_for_update()
+            ).mappings().all()
+        else:
+            destination_rows = []
+        destination_topic_ids = {row['topic_id'] for row in destination_rows}
+        duplicate_ids = sorted(subtree_topic_ids.intersection(destination_topic_ids))
+        if duplicate_ids:
+            return jsonify({
+                'error': 'One or more subtree topics are already assigned to the destination collection',
+                'topic_ids': duplicate_ids,
+            }), 409
+
+        if destination_parent_topic_id is not None and (
+            destination_parent_topic_id not in destination_topic_ids
+        ):
+            return jsonify({
+                'error': 'destination_parent_topic_id is not assigned to the destination collection'
+            }), 400
+
+        subtree_depth = {}
+
+        def measure_subtree_depth(parent_topic_id):
+            depths = [
+                measure_subtree_depth(child_row['topic_id'])
+                for child_row in children_by_parent.get(parent_topic_id, [])
+            ]
+            subtree_depth[parent_topic_id] = 1 + max(depths, default=0)
+            return subtree_depth[parent_topic_id]
+
+        subtree_height = measure_subtree_depth(topic_id)
+        if destination_parent_topic_id is None:
+            destination_parent_depth = -1
+        else:
+            destination_rows_by_topic = {
+                row['topic_id']: row for row in destination_rows
+            }
+            destination_parent_depth = 0
+            ancestor_id = destination_parent_topic_id
+            visited_ancestors = set()
+            while True:
+                if ancestor_id in visited_ancestors:
+                    return jsonify({
+                        'error': 'Destination collection hierarchy contains a cycle'
+                    }), 409
+                visited_ancestors.add(ancestor_id)
+                ancestor = destination_rows_by_topic.get(ancestor_id)
+                if ancestor is None:
+                    return jsonify({
+                        'error': 'Destination collection hierarchy is incomplete'
+                    }), 409
+                if ancestor['parent_topic_id'] is None:
+                    break
+                destination_parent_depth += 1
+                ancestor_id = ancestor['parent_topic_id']
+
+        resulting_max_depth = destination_parent_depth + subtree_height
+        if resulting_max_depth > 4:
+            return jsonify({
+                'error': (
+                    'The transferred subtree would exceed the supported '
+                    'five-level topic hierarchy'
+                )
+            }), 400
+
+        destination_siblings = [
+            row for row in destination_rows
+            if row['parent_topic_id'] == destination_parent_topic_id
+        ]
+        destination_siblings.sort(key=lambda row: (row['position'], row['topic_id']))
+        destination_position = (
+            len(destination_siblings)
+            if requested_position is None else requested_position
+        )
+        if destination_position > len(destination_siblings):
+            return jsonify({
+                'error': (
+                    'destination_position cannot exceed the number of existing '
+                    'destination siblings'
+                )
+            }), 400
+
+        if new_collection_args is not None:
+            destination_collection = Collection(**new_collection_args)
+            db.session.add(destination_collection)
+            # Obtain the id while retaining this entire operation in one transaction.
+            db.session.flush()
+            destination_created = True
+            destination_collection_id = destination_collection.id
+
+        # Repack only the affected sibling level. This removes collisions from
+        # sparse or duplicated existing positions while preserving its order.
+        for index, row in enumerate(destination_siblings):
+            new_position = index if index < destination_position else index + 1
+            db.session.execute(
+                collection_topic_tree.update()
+                .where(
+                    collection_topic_tree.c.collection_id == destination_collection_id,
+                    collection_topic_tree.c.topic_id == row['topic_id'],
+                    collection_topic_tree.c.parent_topic_id.is_(
+                        row['parent_topic_id']
+                    ),
+                )
+                .values(position=new_position)
+            )
+
+        subtree_parent = {topic_id: destination_parent_topic_id}
+        subtree_position = {topic_id: destination_position}
+
+        def queue_children(parent_topic_id):
+            for child_index, child_row in enumerate(
+                children_by_parent.get(parent_topic_id, [])
+            ):
+                child_topic_id = child_row['topic_id']
+                subtree_parent[child_topic_id] = parent_topic_id
+                subtree_position[child_topic_id] = child_index
+                queue_children(child_topic_id)
+
+        queue_children(topic_id)
+
+        for current_topic_id in subtree_rows:
+            db.session.execute(
+                collection_topic_tree.insert().values(
+                    collection_id=destination_collection_id,
+                    topic_id=current_topic_id,
+                    parent_topic_id=subtree_parent[current_topic_id],
+                    position=subtree_position[current_topic_id],
+                )
+            )
+
+        if operation == 'move':
+            db.session.execute(
+                collection_topic_tree.delete().where(
+                    collection_topic_tree.c.collection_id == source_collection_id,
+                    collection_topic_tree.c.topic_id.in_(subtree_topic_ids),
+                )
+            )
+
+        log_audit(
+            operation,
+            'topic_subtree',
+            resource_id=topic_id,
+            details={
+                'source_collection_id': source_collection_id,
+                'destination_collection_id': destination_collection_id,
+                'topic_ids': subtree_rows,
+            },
+        )
+        if destination_created:
+            log_audit(
+                'create',
+                'collection',
+                resource_id=destination_collection_id,
+                details={'name': destination_collection.name},
+            )
+        db.session.commit()
+
+        return jsonify({
+            'message': f'Topic subtree {operation} completed',
+            'operation': operation,
+            'source_collection_id': source_collection_id,
+            'destination_collection_id': destination_collection_id,
+            'destination_parent_topic_id': destination_parent_topic_id,
+            'destination_position': destination_position,
+            'root_topic_id': topic_id,
+            'topic_ids': subtree_rows,
+            'topic_count': len(subtree_rows),
+            'destination_collection_created': destination_created,
+            'destination_collection': destination_collection.to_dict(
+                include_children=False,
+                include_topics=False,
+            ),
+        }), 200
+    except IntegrityError:
+        db.session.rollback()
+        current_app.logger.exception('Topic subtree transfer integrity error')
+        return jsonify({'error': 'Topic subtree transfer conflicted with stored data'}), 409
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Topic subtree transfer failed')
+        return jsonify({'error': 'Internal server error'}), 500
 
 @collections_bp.route('/<int:collection_id>', methods=['PUT'])
 @jwt_required()
