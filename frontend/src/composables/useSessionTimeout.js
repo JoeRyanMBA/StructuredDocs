@@ -24,6 +24,8 @@ const EXPIRED_GRACE_MS       = 30 * 1000;       // 30 s grace when token already
 const showWarning = ref(false);
 const secondsRemaining = ref(0);
 const sessionExpired = ref(false); // true when triggered by token expiry / API failure
+const extensionPending = ref(false);
+const extensionError = ref('');
 
 let warningTimer        = null;
 let expiryTimer         = null;
@@ -66,6 +68,8 @@ function performLogout() {
   detachActivityListeners();
   showWarning.value = false;
   sessionExpired.value = false;
+  extensionPending.value = false;
+  extensionError.value = '';
   store.setUser(null);
   localStorage.removeItem('access_token');
   localStorage.removeItem('refresh_token');
@@ -83,6 +87,8 @@ function showWarningThenLogout(gracePeriodMs, expired = false) {
   clearTimeout(expiryTimer);
   clearInterval(countdownInterval);
   sessionExpired.value = expired;
+  extensionPending.value = false;
+  extensionError.value = '';
   showWarning.value = true;
   startCountdown(gracePeriodMs);
   expiryTimer = setTimeout(() => performLogout(), gracePeriodMs);
@@ -149,11 +155,36 @@ function stopWatcher() {
   clearTimers();
   detachActivityListeners();
   showWarning.value = false;
+  extensionPending.value = false;
+  extensionError.value = '';
 }
 
 async function extendSession() {
+  if (extensionPending.value) return;
+
+  extensionPending.value = true;
+  extensionError.value = '';
+  clearTimeout(expiryTimer);
+  expiryTimer = null;
+
+  const accessToken = localStorage.getItem('access_token');
+  const accessExpiry = accessToken ? getTokenExpiry(accessToken) : null;
+  if (accessExpiry && accessExpiry > Date.now()) {
+    showWarning.value = false;
+    sessionExpired.value = false;
+    extensionPending.value = false;
+    startWatcher();
+    return;
+  }
+
   const refreshToken = localStorage.getItem('refresh_token');
-  if (!refreshToken) { performLogout(); return; }
+  if (!refreshToken) {
+    extensionPending.value = false;
+    extensionError.value = 'Your session can no longer be extended. Please sign in again.';
+    sessionExpired.value = true;
+    return;
+  }
+
   try {
     const resp = await fetch(`${API_BASE}/api/users/refresh`, {
       method: 'POST',
@@ -179,7 +210,8 @@ async function extendSession() {
         /signature verification failed|token|jwt|expired/i.test(message);
 
       if (looksLikeAuthFailure) {
-        performLogout();
+        sessionExpired.value = true;
+        extensionError.value = message || 'Your session has expired. Please sign in again.';
         return;
       }
 
@@ -195,11 +227,15 @@ async function extendSession() {
     localStorage.setItem('access_token', newToken);
     axios.defaults.headers.common['Authorization'] = `Bearer ${newToken}`;
     showWarning.value = false;
+    sessionExpired.value = false;
     startWatcher(); // restart with fresh token expiry + fresh inactivity clock
   } catch (error) {
     // For transient refresh issues, keep the modal visible so users can retry
     // instead of treating both actions as immediate logout.
     console.error('Failed to extend session:', error);
+    extensionError.value = error?.message || 'Unable to extend the session. Please try again.';
+  } finally {
+    extensionPending.value = false;
   }
 }
 
@@ -208,6 +244,8 @@ export function useSessionTimeout() {
     showWarning,
     secondsRemaining,
     sessionExpired,
+    extensionPending,
+    extensionError,
     startWatcher,
     stopWatcher,
     extendSession,

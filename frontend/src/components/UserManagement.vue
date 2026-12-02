@@ -63,21 +63,25 @@
                 </button>
                 <button 
                   v-if="user.active"
-                  @click="deleteUser(user)" 
-                  class="btn-icon btn-danger"
+                  type="button"
+                  @click="deactivateUser(user)"
+                  class="btn-icon btn-deactivate"
                   :disabled="user.role === 'admin' && adminCount <= 1"
                   title="Deactivate user"
+                  aria-label="Deactivate user"
                 >
-                  <i class="bi bi-trash"></i>
+                  <i class="bi bi-pause-fill" aria-hidden="true"></i>
                 </button>
                 <button 
                   v-else
+                  type="button"
                   @click="reactivateUser(user)" 
                   class="btn-icon btn-success"
                   :disabled="loading"
                   title="Reactivate user"
+                  aria-label="Reactivate user"
                 >
-                  <i class="bi bi-person-check"></i>
+                  <i class="bi bi-person-check" aria-hidden="true"></i>
                 </button>
               </div>
             </td>
@@ -326,7 +330,7 @@ export default {
       }
     },
     
-    async deleteUser(user) {
+    async deactivateUser(user) {
       if (!confirm(`Deactivate ${user.name}? They will no longer be able to sign in, and their history is kept.`)) {
         return
       }
@@ -345,11 +349,11 @@ export default {
         }, 3000)
         
       } catch (error) {
-        console.error('❌ Error deleting user:', error)
+        console.error('❌ Error deactivating user:', error)
         if (error.response?.data?.error) {
           this.error = error.response.data.error
         } else {
-          this.error = 'Failed to delete user'
+          this.error = 'Failed to deactivate user'
         }
       } finally {
         this.loading = false

@@ -1,6 +1,6 @@
 <template>
   <div class="archived-page">
-    <h2>Archived Feedback</h2>
+    <h2>Archived Feedback <HelpIcon feature="admin.archived-feedback" /></h2>
     <div class="projects-list-panel">
       <div class="filter-row">
         <div class="filter-group actions-group">

@@ -1,6 +1,6 @@
 <template>
   <section class="admin-page">
-  <h1>Feedback</h1>
+  <h1>Feedback <HelpIcon feature="admin.feedback" /></h1>
   <p class="subtitle">Feedback sent by users from the floating widget.</p>
 
     <div v-if="loading" class="loading">Loading…</div>

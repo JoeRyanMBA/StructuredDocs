@@ -211,7 +211,7 @@ def generate_mobile_kb_html(publication, tree):
                     content += f'\n{related_content_html}'
 
             html += f'''
-        <div id="section-{node["id"]}" class="content-section">
+        <div id="section-{node["id"]}" class="content-section" data-topic-id="{node.get('topic_id', '')}">
             <h1>{node["title"]}</h1>
             {content}
             {_topic_pagination_html(topic_ids, topic_positions[node["id"]])}
@@ -950,7 +950,33 @@ def generate_mobile_kb_html_inline(publication, tree):
     # Use a plain string (not an f-string) to avoid Python interpreting JS braces
     mobile_js = """
     <script>
-        function showSection(sectionId) {
+        function resolveSectionId(hash) {
+            let value = String(hash || '').replace(/^#/, '');
+            try { value = decodeURIComponent(value); } catch (error) { return ''; }
+            if (!value) return '';
+            const direct = document.getElementById(value);
+            if (direct && direct.classList.contains('content-section')) return direct.id;
+            if (value.startsWith('topic-')) {
+                const topicId = value.slice(6);
+                const sections = document.querySelectorAll('.content-section[data-topic-id]');
+                for (const section of sections) {
+                    if (section.dataset.topicId === topicId) return section.id;
+                }
+            }
+            return '';
+        }
+
+        function updateSectionHash(targetSection) {
+            const topicId = targetSection.dataset.topicId;
+            const hash = topicId ? '#topic-' + encodeURIComponent(topicId) : '#' + targetSection.id;
+            try {
+                window.history.replaceState(null, '', hash);
+            } catch (error) {
+                window.location.hash = hash;
+            }
+        }
+
+        function showSection(sectionId, updateHash = true) {
             // Hide all sections
             const sections = document.querySelectorAll('.content-section');
             sections.forEach(section => {
@@ -962,6 +988,7 @@ def generate_mobile_kb_html_inline(publication, tree):
             const targetSection = document.getElementById(sectionId);
             if (targetSection) {
                 targetSection.classList.add('active');
+                if (updateHash) updateSectionHash(targetSection);
                 window.scrollTo(0, 0);
             }
         }
@@ -1082,9 +1109,11 @@ def generate_mobile_kb_html_inline(publication, tree):
 
         // Initialize
         document.addEventListener('DOMContentLoaded', function() {
-            // Default: show first section if available, keep drawer closed
+            // Prefer an incoming deep link, then fall back to the first topic.
             const FIRST_SECTION = '{FIRST_SECTION}';
-            if (FIRST_SECTION) { showSection(FIRST_SECTION); }
+            const linkedSection = resolveSectionId(window.location.hash);
+            if (linkedSection) showSection(linkedSection, false);
+            else if (FIRST_SECTION) showSection(FIRST_SECTION);
             closeNav();
             const hb = document.getElementById('hamburger-btn');
             if (hb) hb.addEventListener('click', toggleNav);
@@ -1116,6 +1145,10 @@ def generate_mobile_kb_html_inline(publication, tree):
             });
             // Pre-build search index after page settles
             setTimeout(_buildIndex, 200);
+        });
+        window.addEventListener('hashchange', function() {
+            const linkedSection = resolveSectionId(window.location.hash);
+            if (linkedSection) showSection(linkedSection, false);
         });
     </script>
     """
@@ -1153,7 +1186,7 @@ def generate_mobile_kb_html_inline(publication, tree):
             # Convert markdown content to HTML (basic conversion)
             content_html = convert_markdown_to_html(node["content"])
             html += f'''
-            <div id="section-{node["id"]}" class="content-section">
+            <div id="section-{node["id"]}" class="content-section" data-topic-id="{node.get('topic_id', '')}">
                 <h1>{node["title"]}</h1>
                 {content_html}
                 {_topic_pagination_html(topic_ids, topic_positions[node["id"]])}

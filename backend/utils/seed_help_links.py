@@ -4,6 +4,42 @@ Imported by backend/app.py at startup and by the scripts/database/seed_help_link
 """
 
 ENTRIES = [
+    # ── Dashboards and account ────────────────────────────────────────────
+    {
+        "feature_key": "dashboard.home",
+        "title": "Project Hub Dashboard",
+        "description": (
+            "The Project Hub is your starting point for StructuredDocs. Review project "
+            "metrics, pending actions, recent activity, and upcoming dates, then use "
+            "the quick actions to continue common work."
+        ),
+    },
+    {
+        "feature_key": "author.dashboard",
+        "title": "Author Dashboard",
+        "description": (
+            "Use the Author Dashboard to start new content and monitor writing progress. "
+            "Quick actions open the tools for topics, snippets, projects, and reviews."
+        ),
+    },
+    {
+        "feature_key": "author.history",
+        "title": "Author History",
+        "description": (
+            "Review a chronological record of content activity performed by the signed-in "
+            "author. Use this page to locate earlier edits and understand recent work."
+        ),
+    },
+    {
+        "feature_key": "profile.edit",
+        "title": "Profile",
+        "description": (
+            "Update your profile details and account information. Save the form after "
+            "changing any fields; account permissions and roles are managed separately "
+            "by an administrator."
+        ),
+    },
+
     # ── Authoring ─────────────────────────────────────────────────────────
     {
         "feature_key": "topics.list",
@@ -68,6 +104,15 @@ ENTRIES = [
             "is published or exported as a PDF. Changes are saved automatically."
         ),
     },
+    {
+        "feature_key": "collections.create",
+        "title": "Create Collection",
+        "description": (
+            "Create a collection to group related topics. Choose the appropriate "
+            "project and, when needed, a parent collection to place it in the content "
+            "hierarchy."
+        ),
+    },
 
     # ── Projects ──────────────────────────────────────────────────────────
     {
@@ -110,6 +155,24 @@ ENTRIES = [
             "the right people are included when requesting reviews."
         ),
     },
+    {
+        "feature_key": "projects.create",
+        "title": "Create Project",
+        "description": (
+            "Create the top-level container for a documentation effort. Give the project "
+            "a clear name and description so its collections, tasks, milestones, and "
+            "stakeholders are easy for the team to identify."
+        ),
+    },
+    {
+        "feature_key": "projects.timeline",
+        "title": "Project Timeline",
+        "description": (
+            "Review the project's tasks and milestones on a Gantt-style timeline and in "
+            "the work breakdown. Use dates, dependencies, and completion state to track "
+            "delivery."
+        ),
+    },
 
     # ── Import ────────────────────────────────────────────────────────────
     {
@@ -143,6 +206,14 @@ ENTRIES = [
             "or Reject to discard the import."
         ),
     },
+    {
+        "feature_key": "import.history",
+        "title": "Import History",
+        "description": (
+            "Review previous document imports, including their source, processing state, "
+            "and outcome. Open an item when you need to inspect or continue that import."
+        ),
+    },
 
     # ── Publishing ────────────────────────────────────────────────────────
     {
@@ -173,6 +244,14 @@ ENTRIES = [
             "file that works entirely offline and is optimised for reading on mobile "
             "devices. Share it by email, post it to an intranet, or distribute it on "
             "a USB drive. No internet connection is needed to read it."
+        ),
+    },
+    {
+        "feature_key": "publish.view",
+        "title": "Publication Detail",
+        "description": (
+            "Browse the structure and content of a specific publication. Use this page "
+            "to verify the included topics and their order before generating an output."
         ),
     },
 
@@ -225,6 +304,31 @@ ENTRIES = [
             "a subject matter expert needs to sign off on an entire collection or project "
             "at once. The reviewer receives one link and can navigate between all assigned "
             "topics without switching sessions."
+        ),
+    },
+    {
+        "feature_key": "reviews.tasks",
+        "title": "Review Tasks",
+        "description": (
+            "Find review assignments that need attention and open the related topic or "
+            "review. Use status and other page filters to focus on outstanding work."
+        ),
+    },
+    {
+        "feature_key": "reviews.sme",
+        "title": "SME Reviews",
+        "description": (
+            "Create and manage subject-matter expert review requests. Review links give "
+            "external experts controlled access to provide feedback without an account."
+        ),
+    },
+    {
+        "feature_key": "reviews.incorporate",
+        "title": "Incorporate Review Feedback",
+        "description": (
+            "Work through reviewer feedback and incorporate accepted suggestions into "
+            "the source topic. Resolve each item so the review accurately reflects its "
+            "final disposition."
         ),
     },
 
@@ -319,6 +423,124 @@ ENTRIES = [
             "update, and delete action taken in the system — who performed it, when, "
             "and on which record. Use it to investigate unexpected changes, meet "
             "compliance requirements, or understand how your content has evolved over time."
+        ),
+    },
+    {
+        "feature_key": "admin.logs",
+        "title": "System Logs",
+        "description": (
+            "Inspect application and system events by level and category. Use the details "
+            "view for operational context when investigating authentication, API, "
+            "database, or system issues."
+        ),
+    },
+    {
+        "feature_key": "admin.metrics",
+        "title": "Performance Metrics",
+        "description": (
+            "Monitor database size, response times, active users, content growth, and "
+            "system health. Export a report when you need a point-in-time snapshot."
+        ),
+    },
+    {
+        "feature_key": "admin.feedback",
+        "title": "Feedback",
+        "description": (
+            "Review feedback submitted from the in-app widget. Update its status, record "
+            "follow-up through the item details, or archive it after it has been handled."
+        ),
+    },
+    {
+        "feature_key": "admin.bugs",
+        "title": "Bug Reports",
+        "description": (
+            "Review bug reports submitted from the in-app widget. Use the page and "
+            "component context to investigate, update the status, and archive resolved "
+            "reports."
+        ),
+    },
+    {
+        "feature_key": "admin.help-links",
+        "title": "Help Links",
+        "description": (
+            "Configure the contextual help available throughout StructuredDocs. Add a "
+            "description and optional knowledge-base URL for each page, then enable the "
+            "row to show its help icon."
+        ),
+    },
+    {
+        "feature_key": "admin.find-replace",
+        "title": "Find & Replace",
+        "description": (
+            "Search supported content fields with plain text or Python regular expressions, "
+            "review the matching field values, and replace only the results you select. "
+            "Back up important content first because this bulk action cannot be undone "
+            "from the page. See the Find & Replace Guide for the RegEx cheat sheet."
+        ),
+    },
+    {
+        "feature_key": "admin.archived-projects",
+        "title": "Archived Projects",
+        "description": (
+            "Review projects removed from active views and restore an item when it should "
+            "be available to users again."
+        ),
+    },
+    {
+        "feature_key": "admin.archived-collections",
+        "title": "Archived Collections",
+        "description": (
+            "Review collections removed from active views and restore an item when it "
+            "should be available to authors again."
+        ),
+    },
+    {
+        "feature_key": "admin.archived-feedback",
+        "title": "Archived Feedback",
+        "description": (
+            "Review previously archived user feedback and restore an item if it requires "
+            "further attention."
+        ),
+    },
+    {
+        "feature_key": "admin.archived-bugs",
+        "title": "Archived Bug Reports",
+        "description": (
+            "Review previously archived bug reports and restore an item if additional "
+            "investigation is needed."
+        ),
+    },
+    {
+        "feature_key": "admin.notifications-create",
+        "title": "Create Notification",
+        "description": (
+            "Compose a notification and choose the dashboard audience that should see it. "
+            "Review the title, message, and type before publishing it."
+        ),
+    },
+    {
+        "feature_key": "admin.notifications-manage",
+        "title": "Manage Notifications",
+        "description": (
+            "View existing notifications and open them for updates. Use this page to keep "
+            "system-wide and dashboard-specific messages accurate and current."
+        ),
+    },
+    {
+        "feature_key": "admin.notifications-edit",
+        "title": "Edit Notification",
+        "description": (
+            "Update an existing notification's title, message, audience type, or status. "
+            "Confirm the intended audience before saving the change."
+        ),
+    },
+    {
+        "feature_key": "admin.export-branding",
+        "title": "Export Branding",
+        "description": (
+            "Configure the default logos, colors, cover assets, and styling used by PDF "
+            "and HTML publication exports. Preview affected exports after changing brand "
+            "settings."
         ),
     },
 ]

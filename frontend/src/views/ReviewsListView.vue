@@ -2,7 +2,7 @@
   <div class="reviews-list-view">
     
     <div class="page-header">
-      <h1>📝 Review Tasks</h1>
+      <h1>📝 Review Tasks <HelpIcon feature="reviews.tasks" /></h1>
       <p>Track reviews you need to complete and reviews you have sent.</p>
     </div>
     

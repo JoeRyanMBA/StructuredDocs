@@ -1,7 +1,7 @@
 <template>
   <div class="profile-container">
     
-    <h1>Update Your Profile</h1>
+    <h1>Update Your Profile <HelpIcon feature="profile.edit" /></h1>
     <div v-if="success" class="success-message">
       Profile updated successfully!
     </div>

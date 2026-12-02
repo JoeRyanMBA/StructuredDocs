@@ -226,6 +226,19 @@ a:hover {
   box-shadow: var(--shadow-sm);
 }
 
+/* Deactivation is reversible, so keep it distinct from destructive deletion. */
+.btn-deactivate {
+  background-color: var(--warning-amber);
+  color: #fff;
+  border: 1px solid var(--warning-amber) !important;
+}
+
+.btn-deactivate:hover:not(:disabled) {
+  background-color: #d68910;
+  border-color: #d68910 !important;
+  color: #fff;
+}
+
 /* Warning buttons - used for archive/unarchive actions */
 .btn-warning {
   background-color: var(--warning-amber);
@@ -1340,6 +1353,8 @@ a.btn > .bi {
 .btn-icon.btn-info:hover:not(:disabled) { background-color: #138496; }
 .btn-icon.btn-danger { background-color: #dc3545; color: white; }
 .btn-icon.btn-danger:hover:not(:disabled) { background-color: #c82333; }
+.btn-icon.btn-deactivate { background-color: var(--warning-amber); color: white; }
+.btn-icon.btn-deactivate:hover:not(:disabled) { background-color: #d68910; }
 /* Archive icon: global style per design request */
 .btn-icon.btn-archive { 
   background-color: var(--success-light-green); 

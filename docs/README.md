@@ -9,6 +9,7 @@ If you are new to the project, start in the first section and continue downward.
 - Repository overview and quick start: [../README.md](../README.md)
 - Self-hosting from zero: [self-hosting.md](self-hosting.md)
 - User-facing guidance: [USER_GUIDE.md](USER_GUIDE.md)
+- Administrator bulk editing: [Find & Replace Guide](find-and-replace-guide.md)
 
 ## Environment and Infrastructure
 

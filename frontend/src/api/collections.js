@@ -50,3 +50,10 @@ export async function updateCollection(collectionId, data) {
     body: JSON.stringify(data)
   })
 }
+
+export async function transferTopicTree(payload) {
+  return apiRequest('/api/collections/topic-tree-transfer', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  })
+}

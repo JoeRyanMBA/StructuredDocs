@@ -29,7 +29,7 @@
             </details>
           </div>
           <p v-if="organizeMode" class="organize-mode-hint" role="status">
-            Organize mode is on — drag a topic by its handle to reorder, or use ▲ ▼ to move and ◀ ▶ to change nesting. Click Save to keep your changes.
+            Organize mode is on — select topics with the checkboxes, then use the bulk actions or drag a single topic by its handle. Use ▲ ▼ to reorder and ◀ ▶ to change nesting.
           </p>
         </section>
 
@@ -109,24 +109,71 @@
         <div v-if="currentCollection" class="current-collection">
           <div class="node">
             
-            <!-- Multi-select controls -->
-            <div v-if="organizeMode && selectedTopics.size > 0" class="multi-select-controls">
+            <div v-if="organizeMode" class="multi-select-controls" aria-label="Topic selection actions">
               <span class="selected-count">{{ selectedTopics.size }} topic(s) selected</span>
-              <button @click="clearSelection" class="clear-btn">Clear Selection</button>
-              <button @click="moveSelectedToTop" class="move-btn">Move to Top</button>
-              <button @click="moveSelectedToBottom" class="move-btn">Move to Bottom</button>
-              <select v-model="moveTargetId" class="move-target-select">
+              <button
+                type="button"
+                class="clear-btn"
+                :disabled="areAllTopicsSelected || !collectionTopicEntries.length"
+                @click="selectAllTopics"
+              >
+                Select All
+              </button>
+              <button
+                type="button"
+                class="clear-btn"
+                :disabled="selectedTopics.size === 0"
+                @click="clearSelection"
+              >
+                Clear Selection
+              </button>
+              <button
+                v-if="selectedTopics.size > 0"
+                class="move-btn"
+                :disabled="selectedTopics.size !== 1"
+                title="Copy or move the selected topic and all of its subtopics"
+                @click="openTopicTreeTransfer"
+              >
+                Copy / Move Tree
+              </button>
+              <button
+                type="button"
+                @click="moveSelectedToTop"
+                class="move-btn"
+                :disabled="selectedTopics.size === 0"
+              >
+                Move to Top
+              </button>
+              <button
+                type="button"
+                @click="moveSelectedToBottom"
+                class="move-btn"
+                :disabled="selectedTopics.size === 0"
+              >
+                Move to Bottom
+              </button>
+              <select
+                v-model="moveTargetId"
+                class="move-target-select"
+                :disabled="selectedTopics.size === 0"
+                aria-label="Target topic for selected topics"
+              >
                 <option value="">Select target topic...</option>
                 <option 
-                  v-for="topic in currentCollection.topics" 
-                  :key="topic.id" 
+                  v-for="{ topic, depth } in collectionTopicEntries"
+                  :key="topic.id"
                   :value="topic.id"
-                  :disabled="selectedTopics.has(topic.id)"
+                  :disabled="isInvalidMoveTarget(topic.id)"
                 >
-                  {{ topic.title }}
+                  {{ '— '.repeat(depth) }}{{ topic.title }}
                 </option>
               </select>
-              <button @click="moveSelectedUnderTarget" :disabled="!moveTargetId" class="move-btn">
+              <button
+                type="button"
+                @click="moveSelectedUnderTarget"
+                :disabled="!moveTargetId || selectedTopics.size === 0"
+                class="move-btn"
+              >
                 Move Under Target
               </button>
             </div>
@@ -339,6 +386,13 @@
       <div v-if="selectedTopics.size > 0" class="context-menu-item danger" @click="removeSelectedTopics">
         Remove Selected ({{ selectedTopics.size }})
       </div>
+      <div
+        v-if="selectedTopics.size === 1"
+        class="context-menu-item"
+        @click="openTopicTreeTransfer"
+      >
+        Copy / Move Topic Tree
+      </div>
     </div>
     
     <!-- Click outside to close context menu -->
@@ -357,6 +411,15 @@
       @close="closeVariableModal"
       @variables-configured="onVariablesConfigured"
     />
+    <TopicTreeTransferModal
+      v-if="topicTreeTransfer"
+      :source-collection="currentCollection"
+      :root-topic="topicTreeTransfer.rootTopic"
+      :collections="allCollections"
+      :projects="projects"
+      @close="topicTreeTransfer = null"
+      @transferred="onTopicTreeTransferred"
+    />
   </div>
 </template>
 
@@ -369,10 +432,12 @@ import { getCollections, getCollection, saveCollections } from '@/api/collection
 import { getProjects } from '@/api/projects.js'
 import { getTopics, getTopicTagsMap } from '@/api/topics.js' // You may need to implement this
 import { toast } from '@/composables/useToast'
+import { containsTopic, flattenTopicTree, getSelectedRootTopics, getTopicSubtreeDepth } from '@/utils/topicTreeSelection'
 import TagEditor from '@/components/TagEditor.vue'
 import VariableSelectionModal from '@/components/VariableSelectionModal.vue'
 import OrganizeTopicNode from '@/components/OrganizeTopicNode.vue'
 import CollectionTopicPane from '@/components/CollectionTopicPane.vue'
+import TopicTreeTransferModal from '@/components/TopicTreeTransferModal.vue'
 
 import HelpIcon from '@/components/HelpIcon.vue'
 
@@ -384,7 +449,7 @@ export default {
       required: true
     }
   },
-  components: { CollectionTree, TopicItem, draggable, VariableSelectionModal, TagEditor, OrganizeTopicNode, CollectionTopicPane, HelpIcon },
+  components: { CollectionTree, TopicItem, draggable, VariableSelectionModal, TagEditor, OrganizeTopicNode, CollectionTopicPane, TopicTreeTransferModal, HelpIcon },
   setup() {
     return useCollectionPublishing()
   },
@@ -408,6 +473,7 @@ export default {
       selectedTopics: new Set(), // Track selected topic IDs
       selectedAvailableTopics: new Set(), // Track selected available topic IDs
       lastSelectedIndex: -1, // Track last selected index for shift+click
+      lastSelectedTopicId: null,
       lastSelectedAvailableIndex: -1, // Track last selected index for shift+click in available topics
       moveTargetId: '', // Track target topic for hierarchy moves
       draggedTopics: [], // Track topics being dragged
@@ -426,9 +492,20 @@ export default {
       , topicTagsMap: {}
       , refreshing: false
       , saving: false
+      , topicTreeTransfer: null
     }
   },
   computed: {
+    collectionTopicEntries() {
+      return flattenTopicTree(this.currentCollection?.topics || [])
+    },
+    selectedRootTopics() {
+      return getSelectedRootTopics(this.currentCollection?.topics || [], this.selectedTopics)
+    },
+    areAllTopicsSelected() {
+      return this.collectionTopicEntries.length > 0
+        && this.collectionTopicEntries.every(({ topic }) => this.selectedTopics.has(topic.id))
+    },
     activeTopicDepth() {
       return this.findTopicDepth(this.currentCollection?.topics || [], this.activeTopicId)
     },
@@ -469,9 +546,6 @@ export default {
     },
   },
   async created() {
-    // Check if we're in edit mode
-    this.isEditMode = this.$route.query.edit === 'true'
-    
     try {
       // Load collections, topics, and topic tags in parallel
       const [collections, topics, tagsMap] = await Promise.all([
@@ -547,6 +621,45 @@ export default {
     next(false)
   },
   methods: {
+    openTopicTreeTransfer() {
+      this.closeContextMenu()
+      if (this.selectedTopics.size !== 1) {
+        toast.error('Select one parent topic to copy or move its entire tree.')
+        return
+      }
+      if (this.isDirty() || this.$refs.topicPane?.hasUnsavedChanges()) {
+        toast.error('Save your collection and topic changes before transferring a topic tree.')
+        return
+      }
+      const rootTopicId = [...this.selectedTopics][0]
+      const rootTopic = this.findTopicInTree(this.currentCollection.topics, rootTopicId)
+      if (!rootTopic) return
+      this.topicTreeTransfer = { rootTopic }
+    },
+    async onTopicTreeTransferred(result) {
+      this.topicTreeTransfer = null
+      this.clearSelection()
+      await this.reloadAfterTopicTreeTransfer()
+      toast.success(
+        result.operation === 'move'
+          ? `Moved ${result.topic_count} topic(s) to ${result.destination_collection.name}.`
+          : `Copied ${result.topic_count} topic(s) to ${result.destination_collection.name}.`
+      )
+    },
+    async reloadAfterTopicTreeTransfer() {
+      const [collections, fullCollection] = await Promise.all([
+        getCollections(),
+        getCollection(parseInt(this.id)),
+      ])
+      this.allCollections = collections
+      const reloadedCollection = this.findCollectionById(collections, parseInt(this.id))
+      if (reloadedCollection) this.currentCollection = reloadedCollection
+      if (!fullCollection.error) {
+        this.currentCollection.topics = (fullCollection.topics || []).map(t => this.ensureTopicStructure(t))
+      }
+      this.unassignedTopics = this.getUnassignedTopics()
+      this.setSnapshot()
+    },
     findTopicDepth(topics, topicId, depth = 0) {
       for (const topic of topics) {
         if (String(topic.id) === String(topicId)) return depth
@@ -722,6 +835,25 @@ export default {
       }
     },
 
+    handleTopicSelectionToggle(topic, event) {
+      if (event.shiftKey && this.lastSelectedTopicId !== null) {
+        this.selectTopicRange(this.lastSelectedTopicId, topic.id)
+        return
+      }
+      this.toggleTopicSelection(topic.id)
+      this.lastSelectedTopicId = topic.id
+    },
+
+    selectTopicRange(startTopicId, endTopicId) {
+      const topicIds = this.collectionTopicEntries.map(({ topic }) => topic.id)
+      const startIndex = topicIds.findIndex(id => id === startTopicId)
+      const endIndex = topicIds.findIndex(id => id === endTopicId)
+      if (startIndex < 0 || endIndex < 0) return
+      const start = Math.min(startIndex, endIndex)
+      const end = Math.max(startIndex, endIndex)
+      topicIds.slice(start, end + 1).forEach(id => this.selectedTopics.add(id))
+    },
+
     handleChildTopicClick(childTopic, parentTopic, childIndex, event) {
       event.preventDefault()
       event.stopPropagation()
@@ -789,6 +921,7 @@ export default {
     clearSelection() {
       this.selectedTopics.clear()
       this.lastSelectedIndex = -1
+      this.lastSelectedTopicId = null
       this.moveTargetId = ''
     },
 
@@ -875,14 +1008,16 @@ export default {
     async moveSelectedToTop() {
       if (this.selectedTopics.size === 0) return
       
-      const selectedTopicObjects = this.getSelectedTopicObjects()
+      const selectedTopicObjects = this.selectedRootTopics
+      if (!selectedTopicObjects.length) return
       this.removeSelectedTopicsFromCollection()
       
       // Add them to the top
       this.currentCollection.topics.unshift(...selectedTopicObjects)
       
       this.clearSelection()
-      await this.saveChanges()
+      const saved = await this.saveChanges()
+      if (!saved) return
       this.confirmation = `Moved ${selectedTopicObjects.length} topic(s) to top!`
       setTimeout(() => { this.confirmation = '' }, 1500)
     },
@@ -890,14 +1025,16 @@ export default {
     async moveSelectedToBottom() {
       if (this.selectedTopics.size === 0) return
       
-      const selectedTopicObjects = this.getSelectedTopicObjects()
+      const selectedTopicObjects = this.selectedRootTopics
+      if (!selectedTopicObjects.length) return
       this.removeSelectedTopicsFromCollection()
       
       // Add them to the bottom
       this.currentCollection.topics.push(...selectedTopicObjects)
       
       this.clearSelection()
-      await this.saveChanges()
+      const saved = await this.saveChanges()
+      if (!saved) return
       this.confirmation = `Moved ${selectedTopicObjects.length} topic(s) to bottom!`
       setTimeout(() => { this.confirmation = '' }, 1500)
     },
@@ -905,11 +1042,26 @@ export default {
     async moveSelectedUnderTarget() {
       if (this.selectedTopics.size === 0 || !this.moveTargetId) return
       
-      const selectedTopicObjects = this.getSelectedTopicObjects()
-      const targetTopic = this.findTopicById(this.currentCollection.topics, parseInt(this.moveTargetId))
+      const selectedTopicObjects = this.selectedRootTopics
+      const targetEntry = this.collectionTopicEntries.find(
+        ({ topic }) => topic.id === Number(this.moveTargetId)
+      )
+      const targetTopic = targetEntry?.topic
       
       if (!targetTopic) {
-  toast.error('Target topic not found')
+        toast.error('Target topic not found')
+        return
+      }
+      if (this.isInvalidMoveTarget(targetTopic.id)) {
+        toast.error('Choose a target outside the selected topic trees.')
+        return
+      }
+      const deepestSelectedTopic = Math.max(
+        ...selectedTopicObjects.map(getTopicSubtreeDepth),
+        0
+      )
+      if (targetEntry.depth + 1 + deepestSelectedTopic > 4) {
+        toast.error('That move would exceed the maximum topic nesting depth.')
         return
       }
       
@@ -927,14 +1079,14 @@ export default {
       this.expandedTopics.add(targetTopic.id)
       
       this.clearSelection()
-      await this.saveChanges()
+      const saved = await this.saveChanges()
+      if (!saved) return
       this.confirmation = `Moved ${selectedTopicObjects.length} topic(s) under "${targetTopic.title}"!`
       setTimeout(() => { this.confirmation = '' }, 1500)
     },
 
     getSelectedTopicObjects() {
-      const allTopics = this.getAllTopicsFlat(this.currentCollection.topics)
-      return allTopics.filter(topic => this.selectedTopics.has(topic.id))
+      return this.selectedRootTopics
     },
 
     getAllTopicsFlat(topics) {
@@ -949,18 +1101,23 @@ export default {
     },
 
     removeSelectedTopicsFromCollection() {
-      this.removeSelectedFromTopicsList(this.currentCollection.topics)
+      const selectedRootIds = new Set(this.selectedRootTopics.map(topic => topic.id))
+      this.removeSelectedTopicsFromList(this.currentCollection.topics, selectedRootIds)
     },
 
-    removeSelectedFromTopicsList(topics) {
+    removeSelectedFromTopicsList(topics, selectedIds = this.selectedTopics) {
       for (let i = topics.length - 1; i >= 0; i--) {
         const topic = topics[i]
-        if (this.selectedTopics.has(topic.id)) {
+        if (selectedIds.has(topic.id)) {
           topics.splice(i, 1)
         } else if (topic.children && topic.children.length > 0) {
-          this.removeSelectedFromTopicsList(topic.children)
+          this.removeSelectedFromTopicsList(topic.children, selectedIds)
         }
       }
+    },
+
+    isInvalidMoveTarget(topicId) {
+      return this.selectedRootTopics.some(topic => containsTopic(topic, topicId))
     },
 
     findTopicById(topics, id) {
@@ -1166,8 +1323,7 @@ export default {
     },
 
     selectAllTopics() {
-      const allTopics = this.getAllTopicsFlat(this.currentCollection.topics)
-      allTopics.forEach(topic => {
+      this.collectionTopicEntries.forEach(({ topic }) => {
         this.selectedTopics.add(topic.id)
       })
       this.closeContextMenu()
@@ -1703,6 +1859,11 @@ export default {
   padding: 0.25rem 0.75rem;
   border-radius: 4px;
   cursor: pointer;
+}
+
+.clear-btn:disabled, .move-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .move-target-select {

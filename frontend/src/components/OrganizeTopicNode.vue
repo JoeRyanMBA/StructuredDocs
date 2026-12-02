@@ -18,6 +18,15 @@
           </svg>
         </div>
         <div v-else class="expand-spacer"></div>
+        <input
+          v-if="organizeView.organizeMode"
+          type="checkbox"
+          class="topic-select-checkbox"
+          :checked="organizeView.selectedTopics.has(topic.id)"
+          :aria-label="`Select ${topic.title}`"
+          @click.stop
+          @change="organizeView.handleTopicSelectionToggle(topic, $event)"
+        >
         <div v-if="organizeView.organizeMode" class="drag-handle">
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
             <circle cx="2" cy="2" r="1" fill="#999"/>
@@ -105,17 +114,15 @@ export default {
         this.organizeView.previewTopic(this.topic)
         return
       }
-      if (this.depth === 0 && event.shiftKey && this.organizeView.lastSelectedIndex !== -1) {
-        this.organizeView.selectRange(this.organizeView.lastSelectedIndex, this.topicIndex)
+      if (event.shiftKey && this.organizeView.lastSelectedTopicId !== null) {
+        this.organizeView.selectTopicRange(this.organizeView.lastSelectedTopicId, this.topic.id)
       } else if (event.ctrlKey || event.metaKey) {
         this.organizeView.toggleTopicSelection(this.topic.id)
       } else {
         this.organizeView.clearSelection()
         this.organizeView.selectTopic(this.topic.id)
-        if (this.depth === 0) {
-          this.organizeView.lastSelectedIndex = this.topicIndex
-        }
       }
+      this.organizeView.lastSelectedTopicId = this.topic.id
     },
     handleRightClick(event) {
       if (!this.organizeView.organizeMode) return
@@ -179,6 +186,15 @@ export default {
   margin-right: 0.5rem;
   flex-shrink: 0;
   user-select: none;
+}
+
+.topic-select-checkbox {
+  width: 1rem;
+  height: 1rem;
+  margin-right: 0.5rem;
+  accent-color: var(--primary-deep-teal);
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .topic-content-row {
