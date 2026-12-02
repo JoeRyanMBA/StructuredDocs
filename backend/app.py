@@ -804,6 +804,7 @@ p { color: #666; }
                 'variables': ('variables', 'variables_bp'),
                 'projects': ('projects', 'projects_bp'),
                 'publications': ('publications', 'pubs_bp'),
+                'public_docs': ('publications', 'public_docs_bp'),
                 'review_tokens': ('review_tokens', 'review_tokens_bp'),
                 'reviews': ('reviews', 'reviews_bp'),
                 'bulk_reviews': ('bulk_reviews', 'bulk_reviews_bp'),
@@ -817,6 +818,8 @@ p { color: #666; }
             }
 
             requested = [p.strip() for p in enable_list.split(',') if p.strip()]
+            if 'publications' in requested and 'public_docs' not in requested:
+                requested.append('public_docs')
             print(f"📋 Requested blueprints: {requested}")
             import importlib
             for name in requested:
@@ -893,6 +896,7 @@ p { color: #666; }
             app.register_blueprint(variables.variables_bp)
             app.register_blueprint(projects.projects_bp)
             app.register_blueprint(publications.pubs_bp)
+            app.register_blueprint(publications.public_docs_bp)
             app.register_blueprint(review_tokens.review_tokens_bp)
             app.register_blueprint(reviews.reviews_bp)
             app.register_blueprint(bulk_reviews.bulk_reviews_bp)

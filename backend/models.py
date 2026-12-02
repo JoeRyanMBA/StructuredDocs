@@ -320,6 +320,13 @@ class Publication(db.Model):
         nullable=True
     )
     branding_template_name = db.Column(db.String(120), nullable=True)
+    is_public = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False,
+        server_default=db.text('false')
+    )
+    public_slug = db.Column(db.String(200), nullable=True, unique=True)
     created_at  = db.Column(
         db.DateTime,
         server_default=func.now(),
@@ -345,6 +352,11 @@ class Publication(db.Model):
             "form_number": self.form_number,
             "source_collection_id": self.source_collection_id,
             "branding_template_name": self.branding_template_name,
+            "is_public": bool(self.is_public),
+            "public_slug": self.public_slug,
+            "public_url": f"/docs/{self.public_slug}/" if self.public_slug else None,
+            "public_html_url": f"/docs/{self.public_slug}/" if self.public_slug else None,
+            "public_pdf_url": f"/docs/{self.public_slug}/document.pdf" if self.public_slug else None,
             "created_at":  self.created_at.isoformat(),
             "topics_count": len(self.nodes),  # Count of publication nodes (topics)
         }
@@ -354,7 +366,7 @@ class Publication(db.Model):
 
     if TYPE_CHECKING:
         # Hint constructor parameters for static analysis (SQLAlchemy supplies these dynamically at runtime)
-        def __init__(self, id: int | None = None, title: str = ..., description: str | None = None, form_number: str | None = None, source_collection_id: int | None = None, branding_template_name: str | None = None, created_at: datetime | None = None): ...
+        def __init__(self, id: int | None = None, title: str = ..., description: str | None = None, form_number: str | None = None, source_collection_id: int | None = None, branding_template_name: str | None = None, is_public: bool = False, public_slug: str | None = None, created_at: datetime | None = None): ...
 
 class PublicationNode(db.Model):
     __tablename__ = 'publication_nodes'
