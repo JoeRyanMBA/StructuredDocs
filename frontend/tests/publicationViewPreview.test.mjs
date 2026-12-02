@@ -10,6 +10,7 @@ const source = await readFile(new URL('../src/views/PublicationView.vue', import
 const { descriptor } = parse(source)
 const { window } = new JSDOM('<!doctype html><html><body></body></html>')
 globalThis.document = window.document
+globalThis.window = window
 const purifier = createDOMPurify(window)
 const snippets = {
   1: { content: 'Trainer-only guidance', tags: [{ id: 7 }] },
@@ -22,6 +23,8 @@ globalThis.publicationViewPreviewTest = {
   downloadMobileKnowledgeBase: async () => {},
   downloadPublicationPdf: async () => {},
   previewMobileKnowledgeBase: async () => {},
+  updatePublicHostingImpl: async () => ({}),
+  updatePublicHosting: (...args) => globalThis.publicationViewPreviewTest.updatePublicHostingImpl(...args),
   renderCollectionTopic,
   sanitizeHtml: html => purifier.sanitize(html),
   PublicationNodeView: {},
@@ -30,7 +33,7 @@ const script = `
   const {
     apiGet, getSnippet, getPublication, downloadMobileKnowledgeBase,
     downloadPublicationPdf, previewMobileKnowledgeBase, renderCollectionTopic,
-    sanitizeHtml, PublicationNodeView,
+    sanitizeHtml, PublicationNodeView, updatePublicHosting,
   } = globalThis.publicationViewPreviewTest;
   ${descriptor.script.content.replace(/^import .*$/gm, '')}
 `
@@ -75,6 +78,36 @@ test('publication preview reports snippet loading failures', async () => {
     assert.equal(view.previewLoading, false)
   } finally {
     globalThis.publicationViewPreviewTest.getSnippetImpl = original
-    window.close()
+  }
+})
+
+test('public hosting helpers normalize slugs and build canonical links', () => {
+  const view = createView()
+
+  assert.equal(view.normalizePublicSlug('  Déjà Vu Guide  '), 'deja-vu-guide')
+  view.canonicalPublicUrl = component.methods.canonicalPublicUrl.bind(view)
+  assert.equal(view.canonicalPublicUrl('/docs/guide/'), `${window.location.origin}/docs/guide/`)
+})
+
+test('disabling public hosting omits the slug so it remains saved', async () => {
+  const original = globalThis.publicationViewPreviewTest.updatePublicHostingImpl
+  let receivedPayload
+  globalThis.publicationViewPreviewTest.updatePublicHostingImpl = async (_id, payload) => {
+    receivedPayload = payload
+    return { is_public: false, public_slug: 'retained-guide' }
+  }
+
+  try {
+    const view = createView({
+      pub: { title: 'Guide', is_public: true, public_slug: 'retained-guide' },
+      hostingEnabled: false,
+      hostingSlug: 'retained-guide',
+    })
+    await view.savePublicHosting()
+    assert.deepEqual(receivedPayload, { is_public: false })
+    assert.equal(view.hostingSlug, 'retained-guide')
+    assert.match(view.hostingSuccess, /disabled/)
+  } finally {
+    globalThis.publicationViewPreviewTest.updatePublicHostingImpl = original
   }
 })

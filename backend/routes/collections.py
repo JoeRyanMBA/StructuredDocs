@@ -271,7 +271,13 @@ def transfer_topic_subtree(source_collection_id=None, topic_id=None):
             )
             topic_id = _optional_int(data.get('root_topic_id'), 'root_topic_id')
         except ValueError as exc:
-            return jsonify({'error': str(exc)}), 400
+            current_app.logger.warning(
+                'Invalid topic-tree-transfer request payload',
+                exc_info=exc,
+            )
+            return jsonify({
+                'error': 'Invalid value for source_collection_id or root_topic_id'
+            }), 400
         if source_collection_id is None or topic_id is None:
             return jsonify({
                 'error': 'source_collection_id and root_topic_id are required'
