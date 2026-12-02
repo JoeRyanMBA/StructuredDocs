@@ -2188,7 +2188,20 @@ def convert_markdown_to_pdf_paragraphs(text, temp_dir=None, topic_anchors=None):
         isolate_structural_image_tags(line) for line in safe_text.split('\n')
     )
 
-    lines = safe_text.split('\n')
+    normalized_lines = []
+    for line in safe_text.split('\n'):
+        if (
+            normalized_lines
+            and not _PDF_LIST_ITEM.fullmatch(line)
+            and _PDF_LIST_ITEM.fullmatch(normalized_lines[-1])
+            and line.strip()
+            and (line.startswith('  ') or line.startswith('\t'))
+        ):
+            normalized_lines[-1] = f'{normalized_lines[-1].rstrip()} {line.strip()}'
+        else:
+            normalized_lines.append(line)
+
+    lines = normalized_lines
     paragraphs = []
     current_paragraph = []
     list_indents = []
@@ -2719,10 +2732,20 @@ def convert_markdown_to_html(markdown_text):
     in_list = False
     list_type = None   # 'ul' or 'ol'
     result_lines = []
+    paragraph_lines = []
 
     # Regex to detect a line that is already an HTML tag (open or close).
     # Such lines must be passed through as-is so existing <ul>/<li> structure is preserved.
     _html_tag_re = re.compile(r'^</?[a-zA-Z][a-zA-Z0-9]*[\s>/]', re.IGNORECASE)
+
+    def flush_paragraph():
+        if not paragraph_lines:
+            return
+
+        result_lines.append(
+            f'<p>{" ".join(line.strip() for line in paragraph_lines)}</p>'
+        )
+        paragraph_lines.clear()
 
     i = 0
     while i < len(lines):
@@ -2731,6 +2754,7 @@ def convert_markdown_to_html(markdown_text):
 
         table_rows, next_index = _consume_markdown_table(lines, i)
         if table_rows:
+            flush_paragraph()
             if in_list:
                 result_lines.append(f'</{list_type}>')
                 in_list = False
@@ -2753,18 +2777,24 @@ def convert_markdown_to_html(markdown_text):
             i = next_index
             continue
         if stripped.startswith('- ') or stripped.startswith('* '):
+            flush_paragraph()
             if not in_list:
                 result_lines.append('<ul>')
                 in_list = True
                 list_type = 'ul'
             result_lines.append(f'<li>{stripped[2:]}</li>')
         elif re.match(r'^\d+\. ', stripped):
+            flush_paragraph()
             if not in_list:
                 result_lines.append('<ol>')
                 in_list = True
                 list_type = 'ol'
             result_lines.append(f'<li>{stripped[stripped.index(". ") + 2:]}</li>')
         else:
+            if in_list and stripped and (line.startswith('  ') or line.startswith('\t')):
+                result_lines[-1] = result_lines[-1][:-5] + ' ' + stripped + '</li>'
+                i += 1
+                continue
             if in_list:
                 result_lines.append(f'</{list_type}>')
                 in_list = False
@@ -2772,14 +2802,17 @@ def convert_markdown_to_html(markdown_text):
             if stripped:
                 # Pass HTML block-level tags through as-is (TinyMCE content is already HTML)
                 if stripped.startswith('<img') or '<img' in stripped or _html_tag_re.match(stripped):
+                    flush_paragraph()
                     result_lines.append(stripped)
                 else:
-                    result_lines.append(f'<p>{stripped}</p>')
+                    hard_break = line.endswith('  ')
+                    paragraph_lines.append(f'{stripped}<br/>' if hard_break else stripped)
             else:
-                result_lines.append('')
+                flush_paragraph()
 
         i += 1
 
+    flush_paragraph()
     if in_list:
         result_lines.append(f'</{list_type}>')
     

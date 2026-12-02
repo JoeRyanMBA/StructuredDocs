@@ -59,6 +59,19 @@ def test_published_topic_links_in_numbered_lists_use_pdf_anchors(link_markup):
     ]
 
 
+def test_wrapped_markdown_list_item_is_one_pdf_paragraph():
+    paragraphs = convert_markdown_to_pdf_paragraphs(
+        '- First part of the item\n'
+        '  continuation of the item\n'
+        '- Next item'
+    )
+
+    assert paragraphs == [
+        '__BULLET__:First part of the item continuation of the item',
+        '__BULLET__:Next item',
+    ]
+
+
 def test_web_links_in_paragraphs_and_bullets_create_pdf_annotations(monkeypatch):
     url = 'https://example.com/docs?guide=pdf&lang=en'
     markdown = f'- [Import Guide]({url})\n\nSee <a href="{url.replace("&", "&amp;")}">the guide</a>.'
