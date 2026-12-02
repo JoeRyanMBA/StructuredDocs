@@ -284,6 +284,22 @@ Nested lists retain their indentation and numbering in PDF exports. Images that 
 
 In **Collections > Publish**, use the publication list to preview, edit, refresh, or export a publication as a knowledge base or PDF. A saved snapshot represents the content selected at that time; refresh it to pull in later topic changes. Available exports depend on the installation.
 
+### Host a publication publicly
+
+Open a publication preview and use **Public hosting** when a document should be
+available on StructuredDocs.online. Publications are private by default. Enable
+public hosting, choose a unique URL slug, and save the settings. The page then
+provides stable HTML and PDF links:
+
+- `https://structureddocs.online/docs/<slug>/`
+- `https://structureddocs.online/docs/<slug>/document.pdf`
+
+Public links expose the saved publication snapshot without requiring a sign-in.
+Disable public hosting when the document should no longer be available; its
+slug is retained so it can be re-enabled later. Public HTML includes the full
+snapshot by default, while optional audience `tag_ids` query parameters can
+produce filtered variants.
+
 ## View metrics
 
 Metrics summarize the work in the current area. Some pages also provide a calendar panel.

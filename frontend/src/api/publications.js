@@ -1,7 +1,7 @@
 // src/api/publications.js
 
 import axiosInstance from './axiosInstance'
-import { apiDelete, apiGet, apiPost, apiPut } from './base'
+import { apiDelete, apiGet, apiPost, apiPut, apiRequest } from './base'
 
 function buildTagQuery(tagIds = []) {
   const params = new URLSearchParams()
@@ -35,6 +35,13 @@ export async function deletePublication(publicationId) {
 
 export async function updatePublication(publicationId, data) {
   return apiPut(`/api/publications/${publicationId}`, data)
+}
+
+export async function updatePublicHosting(publicationId, data) {
+  return apiRequest(`/api/publications/${publicationId}/public-hosting`, {
+    method: 'PATCH',
+    body: JSON.stringify(data)
+  })
 }
 
 export async function getPublications() {

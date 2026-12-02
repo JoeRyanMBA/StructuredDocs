@@ -4,6 +4,7 @@ import json
 import base64
 import mimetypes
 from datetime import datetime
+from bs4 import BeautifulSoup
 from .pdf_generator import convert_markdown_to_html
 from .export_branding import get_export_branding_settings, resolve_brand_asset_path
 from backend.utils.image_registry import normalize_stale_temp_image_refs_in_tree
@@ -49,6 +50,38 @@ def _flatten_topic_ids(nodes):
         topic_ids.append(node['id'])
         topic_ids.extend(_flatten_topic_ids(node.get('children', [])))
     return topic_ids
+
+
+def _rewrite_internal_topic_links(content, nodes):
+    topic_node_ids = {}
+
+    def collect(current_nodes):
+        for node in current_nodes:
+            if node.get('topic_id') is not None:
+                topic_node_ids[str(node['topic_id'])] = node['id']
+            collect(node.get('children') or [])
+
+    collect(nodes)
+    soup = BeautifulSoup(content, 'html.parser')
+    for anchor in soup.find_all('a', href=True):
+        match = re.fullmatch(
+            r'/topics/(\d+)/edit/?',
+            str(anchor.get('href')).strip(),
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            continue
+
+        node_id = topic_node_ids.get(match.group(1))
+        if node_id is None:
+            del anchor['href']
+            anchor['class'] = [*(anchor.get('class') or []), 'unavailable-topic-link']
+            continue
+
+        anchor['href'] = '#'
+        anchor['onclick'] = f"showSection('section-{node_id}'); return false;"
+
+    return str(soup)
 
 
 def _topic_pagination_html(topic_ids, position):
@@ -165,6 +198,7 @@ def generate_mobile_kb_html(publication, tree):
             if content:
                 # Convert markdown content to HTML using proper function
                 content = convert_markdown_to_html(content)
+                content = _rewrite_internal_topic_links(content, tree)
             else:
                 content = '<p>No content available.</p>'
 

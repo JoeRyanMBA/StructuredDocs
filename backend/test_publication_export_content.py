@@ -8,6 +8,7 @@ from backend.extensions import db, jwt
 from backend.models import EntityTag, Publication, PublicationNode, Snippet, Tag, Topic
 from backend.routes import publications
 from backend.routes.publications import _select_publication_content
+from backend.services.kb_generator import _rewrite_internal_topic_links
 
 
 def test_empty_snapshot_uses_current_topic_content():
@@ -17,6 +18,26 @@ def test_empty_snapshot_uses_current_topic_content():
 
 def test_non_empty_snapshot_remains_authoritative():
     assert _select_publication_content('published snapshot', 'newer topic content') == 'published snapshot'
+
+
+def test_internal_topic_links_are_rewritten_for_hosted_knowledge_bases():
+    tree = [{
+        'id': 10,
+        'topic_id': 4,
+        'children': [{'id': 20, 'topic_id': 8, 'children': []}],
+    }]
+
+    rendered = _rewrite_internal_topic_links(
+        '<a href="/topics/8/edit">Included</a> '
+        '<a href="/topics/99/edit">Not included</a>',
+        tree,
+    )
+
+    assert 'href="#"' in rendered
+    assert "showSection('section-20')" in rendered
+    assert '/topics/8/edit' not in rendered
+    assert '/topics/99/edit' not in rendered
+    assert 'unavailable-topic-link' in rendered
 
 
 @pytest.fixture
@@ -30,6 +51,7 @@ def publication_app(tmp_path):
     db.init_app(app)
     jwt.init_app(app)
     app.register_blueprint(publications.pubs_bp)
+    app.register_blueprint(publications.public_docs_bp)
     with app.app_context():
         db.create_all()
         admin, other = Tag(name='Admin'), Tag(name='Other')
@@ -131,3 +153,106 @@ def test_real_exports_use_current_topic_tags_without_changing_snapshot(publicati
     db.session.commit()
     html = client.get(f'{url}/export/mobile-kb', headers=headers)
     assert 'Admin parent' in html.get_data(as_text=True)
+
+
+def test_publication_hosting_is_private_by_default(publication_app):
+    app, pub_id, _, _ = publication_app
+    with app.app_context():
+        pub = Publication.query.get(pub_id)
+        assert pub.is_public is False
+        assert pub.public_slug is None
+
+    response = app.test_client().get('/docs/guide/')
+    assert response.status_code == 404
+
+
+def test_enable_and_disable_public_hosting_preserves_slug(publication_app):
+    app, pub_id, _, _ = publication_app
+    headers = {'Authorization': f'Bearer {create_access_token(identity="1")}'}
+    client = app.test_client()
+
+    enabled = client.patch(
+        f'/api/publications/{pub_id}/public',
+        json={'is_public': True},
+        headers=headers,
+    )
+    assert enabled.status_code == 200
+    assert enabled.json['is_public'] is True
+    assert enabled.json['public_slug'] == 'guide'
+    assert enabled.json['public_url'] == '/docs/guide/'
+    assert enabled.json['public_pdf_url'] == '/docs/guide/document.pdf'
+
+    disabled = client.patch(
+        f'/api/publications/{pub_id}/public',
+        json={'is_public': False},
+        headers=headers,
+    )
+    assert disabled.status_code == 200
+    assert disabled.json['is_public'] is False
+    assert disabled.json['public_slug'] == 'guide'
+    assert client.get('/docs/guide/').status_code == 404
+
+    cleared = client.patch(
+        f'/api/publications/{pub_id}/public',
+        json={'is_public': False, 'clear_slug': True},
+        headers=headers,
+    )
+    assert cleared.status_code == 200
+    assert cleared.json['public_slug'] is None
+
+
+def test_public_slug_conflict_returns_409(publication_app):
+    app, pub_id, _, _ = publication_app
+    with app.app_context():
+        other = Publication(title='Other', is_public=True, public_slug='shared-guide')
+        db.session.add(other)
+        db.session.commit()
+
+    response = app.test_client().patch(
+        f'/api/publications/{pub_id}/public-hosting',
+        json={'is_public': True, 'public_slug': ' Shared Guide '},
+        headers={'Authorization': f'Bearer {create_access_token(identity="1")}'},
+    )
+    assert response.status_code == 409
+    assert 'already in use' in response.json['error']
+
+
+def test_public_html_and_pdf_are_unauthenticated_and_include_all_topics_by_default(
+    publication_app, monkeypatch
+):
+    app, pub_id, _, _ = publication_app
+    captured_trees = []
+
+    def kb_generator(pub, tree):
+        captured_trees.append(tree)
+        return '<html><body>Public guide</body></html>'
+
+    def pdf_generator(pub, tree, config, background):
+        captured_trees.append(tree)
+        return io.BytesIO(b'%PDF public')
+
+    monkeypatch.setattr(publications, 'generate_mobile_kb_html', kb_generator)
+    monkeypatch.setattr(publications, 'generate_pdf', pdf_generator)
+
+    with app.app_context():
+        pub = Publication.query.get(pub_id)
+        pub.is_public = True
+        pub.public_slug = 'public-guide'
+        db.session.commit()
+
+    client = app.test_client()
+    html = client.get('/docs/public-guide/')
+    pdf = client.get('/docs/public-guide/document.pdf')
+
+    assert html.status_code == 200
+    assert html.content_type.startswith('text/html')
+    assert html.headers.get('Content-Disposition') is None
+    assert pdf.status_code == 200
+    assert pdf.data.startswith(b'%PDF')
+    assert pdf.content_type == 'application/pdf'
+    assert pdf.headers['Content-Disposition'].startswith('inline;')
+
+    for tree in captured_trees:
+        titles = [node['title'] for node in tree]
+        assert 'Admin parent' in titles
+        assert 'Other child' in tree[1]['children'][1]['title']

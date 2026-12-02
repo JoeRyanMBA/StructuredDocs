@@ -11,16 +11,18 @@ import json
 import traceback
 import tempfile
 import shutil
+import unicodedata
 import requests as _http
 from bs4 import BeautifulSoup
 import mistune
+from sqlalchemy.exc import IntegrityError
 
 from ..services.pdf_generator import generate_pdf
 from ..services.kb_generator import generate_mobile_kb_html
 
 
 
-def resolve_snippets(content, selected_tag_ids):
+def resolve_snippets(content, selected_tag_ids, include_all=False):
     """Replace <div class="sd-snippet-ref" data-snippet-id="X"> placeholders.
 
     Snippets with no tags are universal and always included.
@@ -64,7 +66,7 @@ def resolve_snippets(content, selected_tag_ids):
 
         # Untagged snippets are universal — always include.
         # Tagged snippets only appear when at least one of their tags is selected.
-        if snippet_tag_ids and not (snippet_tag_ids & selected):
+        if snippet_tag_ids and not include_all and not (snippet_tag_ids & selected):
             remove_adjacent_brs(placeholder)
             placeholder.decompose()
             continue
@@ -85,7 +87,7 @@ def _select_publication_content(content_snapshot, topic_content):
     return content_snapshot or topic_content or ''
 
 
-def _export_tree(pub, tag_ids, serialize_node):
+def _export_tree(pub, tag_ids, serialize_node, include_all_topics=False):
     selected = {int(tag_id) for tag_id in tag_ids}
     topic_ids = {node.topic_id for node in pub.nodes}
     topic_tags = {}
@@ -101,7 +103,7 @@ def _export_tree(pub, tag_ids, serialize_node):
         for node in sorted(nodes, key=lambda item: item.position):
             children = walk(node.children)
             assigned = topic_tags.get(node.topic_id, set())
-            if assigned and not assigned.intersection(selected):
+            if assigned and not include_all_topics and not assigned.intersection(selected):
                 result.extend(children)
             else:
                 result.append(serialize_node(node, children))
@@ -110,7 +112,7 @@ def _export_tree(pub, tag_ids, serialize_node):
     return walk([node for node in pub.nodes if node.parent_id is None])
 
 
-def _serialize_mobile_node(node, children, tag_ids):
+def _serialize_mobile_node(node, children, tag_ids, include_all=False):
     title = node.title_snapshot or (node.topic.title if node.topic else 'Untitled')
     content = _select_publication_content(
         node.content_snapshot, node.topic.content if node.topic else ''
@@ -119,7 +121,7 @@ def _serialize_mobile_node(node, children, tag_ids):
         'id': node.id,
         'topic_id': node.topic_id,
         'title': title or 'Untitled',
-        'content': resolve_snippets(content, tag_ids) or '',
+        'content': resolve_snippets(content, tag_ids, include_all=include_all) or '',
         'position': node.position,
         'children': children,
     }
@@ -130,6 +132,42 @@ pubs_bp = Blueprint(
     __name__,
     url_prefix='/api/publications',
 )
+
+public_docs_bp = Blueprint(
+    'public_docs',
+    __name__,
+    url_prefix='/docs',
+)
+
+
+def normalize_public_slug(value):
+    """Normalize a publication slug into a portable URL-safe value."""
+    if not isinstance(value, str):
+        raise ValueError('Public slug must be a string')
+    ascii_value = unicodedata.normalize('NFKD', value).encode('ascii', 'ignore').decode('ascii')
+    slug = re.sub(r'[^a-z0-9]+', '-', ascii_value.lower()).strip('-')
+    if not slug:
+        raise ValueError('Public slug must contain at least one letter or number')
+    if len(slug) > 200:
+        raise ValueError('Public slug must be 200 characters or fewer')
+    return slug
+
+
+def _public_tag_ids():
+    return [tag_id for tag_id in request.args.getlist('tag_ids') if str(tag_id).isdigit()]
+
+
+def _public_export_tree(pub):
+    tag_ids = _public_tag_ids()
+    include_all = not bool(request.args.getlist('tag_ids'))
+    return tag_ids, _export_tree(
+        pub,
+        tag_ids,
+        lambda node, children: _serialize_mobile_node(
+            node, children, tag_ids, include_all=include_all
+        ),
+        include_all_topics=include_all,
+    )
 
 @pubs_bp.route('', methods=['GET'])
 @jwt_required()
@@ -197,7 +235,67 @@ def get_pub(pub_id):
     top_nodes = [n for n in p.nodes if n.parent_id is None]
     tree = sorted([serialize(n) for n in top_nodes],
                   key=lambda x: x['position'])
-    return jsonify({'id': p.id, 'title': p.title, 'description': p.description, 'tree': tree}), 200
+    payload = p.to_dict()
+    payload['tree'] = tree
+    return jsonify(payload), 200
+
+
+@pubs_bp.route('/<int:pub_id>/public-hosting', methods=['POST', 'PUT', 'PATCH'])
+@pubs_bp.route('/<int:pub_id>/public', methods=['POST', 'PUT', 'PATCH'])
+@jwt_required()
+def set_public_hosting(pub_id):
+    """Enable or disable unauthenticated hosting for a publication snapshot."""
+    pub = Publication.query.get_or_404(pub_id)
+    data = request.get_json(silent=True) or {}
+
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    if 'is_public' in data and not isinstance(data['is_public'], bool):
+        return jsonify({'error': 'is_public must be a boolean'}), 400
+    if 'clear_slug' in data and not isinstance(data['clear_slug'], bool):
+        return jsonify({'error': 'clear_slug must be a boolean'}), 400
+
+    is_public = data.get('is_public', pub.is_public)
+    slug_supplied = 'public_slug' in data or 'slug' in data
+    raw_slug = data.get('public_slug', data.get('slug'))
+    clear_slug = data.get('clear_slug', False)
+
+    if slug_supplied and raw_slug not in (None, '') and not isinstance(raw_slug, str):
+        return jsonify({'error': 'public_slug must be a string or null'}), 400
+    if clear_slug and is_public:
+        return jsonify({'error': 'Public slug cannot be cleared while hosting is enabled'}), 400
+
+    try:
+        if slug_supplied and raw_slug not in (None, ''):
+            pub.public_slug = normalize_public_slug(raw_slug)
+        elif clear_slug or (slug_supplied and not is_public):
+            pub.public_slug = None
+        elif is_public and not pub.public_slug:
+            pub.public_slug = normalize_public_slug(pub.title)
+
+        pub.is_public = is_public
+
+        conflict = Publication.query.filter(
+            Publication.public_slug == pub.public_slug,
+            Publication.id != pub.id,
+        ).first() if pub.public_slug else None
+        if conflict:
+            db.session.rollback()
+            return jsonify({'error': 'Public slug is already in use'}), 409
+
+        db.session.commit()
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({'error': str(exc)}), 400
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'Public slug is already in use'}), 409
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Failed to update publication public hosting')
+        return jsonify({'error': 'Internal server error'}), 500
+
+    return jsonify(pub.to_dict()), 200
 
 @pubs_bp.route('/<int:pub_id>/nodes', methods=['POST'])
 @jwt_required()
@@ -263,6 +361,50 @@ def preview_mobile_knowledge_base(pub_id):
     # No attachment header - this will display directly in browser
     return response
 
+
+def _serialize_pdf_node(node, children, tag_ids, include_all=False):
+    title = getattr(node, 'title_snapshot', None)
+    content = getattr(node, 'content_snapshot', None)
+    if not title or not content:
+        topic = node.topic if hasattr(node, 'topic') else None
+        if topic:
+            topic_data = topic.to_dict()
+            title = title or topic_data.get('title', 'Untitled')
+            content = _select_publication_content(content, topic_data.get('content', ''))
+        else:
+            title = title or 'Unknown'
+            content = content or ''
+
+    return {
+        'id': node.id,
+        'topic_id': node.topic_id,
+        'title': title or 'Untitled',
+        'content': resolve_snippets(content, tag_ids, include_all=include_all) or '',
+        'position': node.position,
+        'children': children,
+    }
+
+
+def _pdf_export_bytes(pub, tag_ids, include_all=False, config_type='default',
+                      background_image_path=None):
+    tree = _export_tree(
+        pub,
+        tag_ids,
+        lambda node, children: _serialize_pdf_node(
+            node, children, tag_ids, include_all=include_all
+        ),
+        include_all_topics=include_all,
+    )
+    pdf_buffer = generate_pdf(pub, tree, config_type, background_image_path)
+    try:
+        return pdf_buffer.getvalue()
+    finally:
+        try:
+            pdf_buffer.close()
+        except Exception:
+            pass
+
+
 @pubs_bp.route('/<int:pub_id>/export/pdf', methods=['GET'])
 @jwt_required()
 def export_pdf(pub_id):
@@ -297,54 +439,8 @@ def export_pdf(pub_id):
         # Audience tag IDs for topic and snippet filtering
         tag_ids = [t for t in request.args.getlist('tag_ids') if str(t).isdigit()]
 
-        # Build the hierarchical structure
-        def serialize_node(node, children):
-            # Prefer snapshots captured at publish time; fall back to live topic
-            title = None
-            content = None
-            try:
-                title = getattr(node, 'title_snapshot', None)
-                content = getattr(node, 'content_snapshot', None)
-            except Exception:
-                title = None
-                content = None
-
-            if (title is None or title == '') or not content:
-                topic = node.topic if hasattr(node, 'topic') else None
-                if topic:
-                    try:
-                        td = topic.to_dict()
-                        title = title if title not in (None, '') else td.get('title', 'Untitled')
-                        content = _select_publication_content(content, td.get('content', ''))
-                    except Exception:
-                        title = title if title not in (None, '') else 'Untitled'
-                        content = content or ''
-                else:
-                    title = title if title not in (None, '') else 'Unknown'
-                    content = content or ''
-
-            content = resolve_snippets(content, tag_ids)
-
-            return {
-                'id': node.id,
-                'topic_id': node.topic_id,
-                'title': title if (title is not None and title != '') else 'Untitled',
-                'content': content or '',
-                'position': node.position,
-                'children': children
-            }
-        
-        tree = _export_tree(pub, tag_ids, serialize_node)
-        
-        # Generate PDF with specified configuration and optional background image
-        pdf_buffer = generate_pdf(pub, tree, config_type, background_image_path)
-        try:
-            pdf_bytes = pdf_buffer.getvalue()
-        finally:
-            try:
-                pdf_buffer.close()
-            except Exception:
-                pass
+        pdf_bytes = _pdf_export_bytes(pub, tag_ids, config_type=config_type,
+                                      background_image_path=background_image_path)
         current_app.logger.debug(f"DEBUG: export_pdf generated bytes={len(pdf_bytes)}")
 
         # Validate PDF signature
@@ -397,4 +493,50 @@ def export_pdf(pub_id):
         
     response = make_response(error_html, 500)
     response.headers['Content-Type'] = 'text/html; charset=utf-8'
+    return response
+
+
+def _get_public_publication(slug):
+    return Publication.query.filter_by(public_slug=slug, is_public=True).first()
+
+
+@public_docs_bp.route('/<slug>/', methods=['GET'])
+def public_document_html(slug):
+    """Serve a public publication snapshot as browser-renderable HTML."""
+    pub = _get_public_publication(slug)
+    if not pub:
+        return jsonify({'error': 'Not found'}), 404
+
+    _, tree = _public_export_tree(pub)
+    html_content = generate_mobile_kb_html(pub, tree)
+    response = make_response(html_content)
+    response.headers['Content-Type'] = 'text/html; charset=utf-8'
+    response.headers.pop('Content-Disposition', None)
+    return response
+
+
+@public_docs_bp.route('/<slug>/document.pdf', methods=['GET'])
+def public_document_pdf(slug):
+    """Serve a public publication snapshot as an inline PDF."""
+    pub = _get_public_publication(slug)
+    if not pub:
+        return jsonify({'error': 'Not found'}), 404
+
+    tag_ids = _public_tag_ids()
+    include_all = not bool(request.args.getlist('tag_ids'))
+    try:
+        pdf_bytes = _pdf_export_bytes(pub, tag_ids, include_all=include_all)
+    except Exception:
+        current_app.logger.exception('Failed to generate public publication PDF')
+        return jsonify({'error': 'Internal server error'}), 500
+
+    if not pdf_bytes or not pdf_bytes.startswith(b'%PDF'):
+        return jsonify({'error': 'Invalid PDF output'}), 500
+
+    response = make_response(pdf_bytes)
+    response.headers['Content-Type'] = 'application/pdf'
+    response.headers['Content-Disposition'] = (
+        f'inline; filename="{pub.public_slug}.pdf"'
+    )
+    response.headers['Content-Length'] = str(len(pdf_bytes))
     return response

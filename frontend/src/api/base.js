@@ -208,7 +208,9 @@ export async function apiRequest(endpoint, options = {}, _isRetry = false) {
       else if (typeof body === 'string' && body.trim()) message = body.trim().slice(0, 200);
     } catch (_) { /* body not JSON, keep default message */ }
 
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
   }
 
   const body = await parseResponseBody(response);

@@ -11,6 +11,72 @@
         <p v-if="pub.description" class="description">{{ pub.description }}</p>
       </div>
 
+      <section class="public-hosting-panel" aria-labelledby="public-hosting-heading">
+        <div class="public-hosting-heading">
+          <div>
+            <h3 id="public-hosting-heading">Public hosting</h3>
+            <p v-if="pub.is_public" class="hosting-status hosting-status-public">This publication is publicly available.</p>
+            <p v-else class="hosting-status">Private — public links are not active.</p>
+          </div>
+          <label class="hosting-toggle">
+            <input v-model="hostingEnabled" type="checkbox" :disabled="hostingSaving" />
+            Enable public hosting
+          </label>
+        </div>
+
+        <p v-if="hostingEnabled" class="hosting-warning">
+          Enabling public hosting makes this publication's published HTML and PDF available without signing in.
+        </p>
+        <p v-else class="hosting-warning">
+          Saving while this is off disables public access. The saved slug is retained.
+        </p>
+
+        <label class="slug-field" for="public-hosting-slug">
+          <span>Public slug</span>
+          <input
+            id="public-hosting-slug"
+            v-model="hostingSlug"
+            type="text"
+            placeholder="publication-name"
+            autocomplete="off"
+            spellcheck="false"
+            :disabled="hostingSaving"
+            @input="normalizeHostingSlugInput"
+          />
+          <small>Lowercase letters, numbers, and hyphens. The server validates the final value.</small>
+        </label>
+
+        <div v-if="hostingError" class="hosting-message hosting-error" role="alert">{{ hostingError }}</div>
+        <div v-if="hostingSuccess" class="hosting-message hosting-success" role="status">{{ hostingSuccess }}</div>
+
+        <button
+          type="button"
+          class="btn btn-primary"
+          :disabled="hostingSaving"
+          @click="savePublicHosting"
+        >
+          {{ hostingSaving ? 'Saving…' : 'Save public settings' }}
+        </button>
+
+        <div v-if="pub.is_public" class="public-links">
+          <h4>Public links</h4>
+          <div v-if="publicHtmlUrl" class="public-link-row">
+            <span class="public-link-type">HTML</span>
+            <a :href="publicHtmlUrl" target="_blank" rel="noopener noreferrer">{{ publicHtmlUrl }}</a>
+            <button type="button" @click="copyPublicLink(publicHtmlUrl, 'HTML')">
+              {{ copiedLinkType === 'HTML' ? 'Copied' : 'Copy' }}
+            </button>
+          </div>
+          <div v-if="publicPdfUrl" class="public-link-row">
+            <span class="public-link-type">PDF</span>
+            <a :href="publicPdfUrl" target="_blank" rel="noopener noreferrer">{{ publicPdfUrl }}</a>
+            <button type="button" @click="copyPublicLink(publicPdfUrl, 'PDF')">
+              {{ copiedLinkType === 'PDF' ? 'Copied' : 'Copy' }}
+            </button>
+          </div>
+        </div>
+      </section>
+
       <!-- Two-panel layout -->
       <div class="pub-body">
 
@@ -72,7 +138,7 @@
 <script>
 import { apiGet } from '@/api/base'
 import { getSnippet } from '@/api/snippets'
-import { downloadMobileKnowledgeBase, downloadPublicationPdf, getPublication, previewMobileKnowledgeBase } from '@/api/publications'
+import { downloadMobileKnowledgeBase, downloadPublicationPdf, getPublication, previewMobileKnowledgeBase, updatePublicHosting } from '@/api/publications'
 import PublicationNodeView from '@/components/PublicationNodeView.vue'
 import { renderCollectionTopic } from '@/utils/collectionPreview'
 import { sanitizeHtml } from '@/utils/sanitize'
@@ -95,7 +161,21 @@ export default {
       renderedContent: '',
       previewLoading: false,
       previewError: null,
-      previewRequestId: 0
+      previewRequestId: 0,
+      hostingEnabled: false,
+      hostingSlug: '',
+      hostingSaving: false,
+      hostingError: null,
+      hostingSuccess: null,
+      copiedLinkType: null
+    }
+  },
+  computed: {
+    publicHtmlUrl() {
+      return this.canonicalPublicUrl(this.pub?.public_html_url || this.pub?.public_url)
+    },
+    publicPdfUrl() {
+      return this.canonicalPublicUrl(this.pub?.public_pdf_url)
     }
   },
   watch: {
@@ -114,8 +194,10 @@ export default {
         getPublication(this.id),
         apiGet('/api/tags/')
       ])
-      this.pub  = { title: json.title, description: json.description }
-      this.tree = json.tree
+      this.pub = json
+      this.tree = Array.isArray(json.tree) ? json.tree : []
+      this.hostingEnabled = Boolean(json.is_public)
+      this.hostingSlug = this.normalizePublicSlug(json.public_slug || '')
       // Auto-select the first topic so the panel is never empty
       if (this.tree.length) this._autoSelectFirst(this.tree)
       this.allTags = Array.isArray(tagsData) ? tagsData : (tagsData.tags || [])
@@ -131,6 +213,63 @@ export default {
     this.previewRequestId++
   },
   methods: {
+    normalizePublicSlug(value) {
+      return String(value || '')
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+    },
+    normalizeHostingSlugInput(event) {
+      this.hostingSlug = this.normalizePublicSlug(event?.target?.value || this.hostingSlug)
+      this.hostingError = null
+      this.hostingSuccess = null
+    },
+    canonicalPublicUrl(path) {
+      if (!path || typeof window === 'undefined') return ''
+      if (/^https?:\/\//i.test(path)) return path
+      return `${window.location.origin}${path.startsWith('/') ? '' : '/'}${path}`
+    },
+    async savePublicHosting() {
+      this.hostingSaving = true
+      this.hostingError = null
+      this.hostingSuccess = null
+      this.copiedLinkType = null
+
+      const payload = { is_public: this.hostingEnabled }
+      // Omitting the slug while disabling is intentional: it preserves the
+      // publication's saved slug for a future re-enable.
+      if (this.hostingEnabled) {
+        payload.public_slug = this.hostingSlug
+      }
+
+      try {
+        const updated = await updatePublicHosting(this.id, payload)
+        this.pub = { ...this.pub, ...updated }
+        this.hostingEnabled = Boolean(updated.is_public)
+        this.hostingSlug = this.normalizePublicSlug(updated.public_slug || this.hostingSlug)
+        this.hostingSuccess = updated.is_public
+          ? 'Public hosting settings saved.'
+          : 'Public hosting disabled. The slug has been retained.'
+      } catch (err) {
+        console.error('Failed to update public hosting:', err)
+        this.hostingError = err?.status === 409
+          ? (err.message || 'Public slug is already in use. Choose another slug.')
+          : (err?.message || 'Failed to save public hosting settings')
+      } finally {
+        this.hostingSaving = false
+      }
+    },
+    async copyPublicLink(url, type) {
+      try {
+        await navigator.clipboard.writeText(url)
+        this.copiedLinkType = type
+      } catch (err) {
+        console.error('Failed to copy public link:', err)
+        this.hostingError = 'Could not copy the link. Copy it from the address shown above.'
+      }
+    },
     _autoSelectFirst(nodes) {
       if (!nodes || !nodes.length) return
       this.selectedNode = nodes[0]
@@ -215,6 +354,138 @@ export default {
   font-style: italic;
   margin: 0;
   line-height: 1.5;
+}
+
+.public-hosting-panel {
+  margin-bottom: 1.5rem;
+  padding: 1rem;
+  border: 1px solid #d8dee8;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.public-hosting-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.public-hosting-heading h3 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.hosting-status {
+  margin: 0.25rem 0 0;
+  color: #68717d;
+}
+
+.hosting-status-public {
+  color: #176b3a;
+  font-weight: 600;
+}
+
+.hosting-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hosting-warning {
+  margin: 0.9rem 0;
+  padding: 0.65rem 0.75rem;
+  border-left: 3px solid #d08a00;
+  background: #fff8e6;
+  color: #664d12;
+}
+
+.slug-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-width: 520px;
+}
+
+.slug-field > span {
+  font-weight: 600;
+}
+
+.slug-field input {
+  width: 100%;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid #aeb8c4;
+  border-radius: 4px;
+  font: inherit;
+}
+
+.slug-field small {
+  color: #68717d;
+}
+
+.hosting-message {
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 4px;
+}
+
+.hosting-error {
+  color: #8f1d1d;
+  background: #fff0f0;
+}
+
+.hosting-success {
+  color: #176b3a;
+  background: #eaf8ef;
+}
+
+.public-hosting-panel > .btn {
+  margin-top: 0.9rem;
+}
+
+.public-hosting-panel > .btn,
+.public-link-row button {
+  padding: 0.55rem 0.85rem;
+  border: none;
+  border-radius: 4px;
+  color: #fff;
+  background: var(--primary-deep-teal, #005b6e);
+  cursor: pointer;
+}
+
+.public-hosting-panel > .btn:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.public-links {
+  margin-top: 1.1rem;
+  padding-top: 1rem;
+  border-top: 1px solid #d8dee8;
+}
+
+.public-links h4 {
+  margin: 0 0 0.6rem;
+  font-size: 0.95rem;
+}
+
+.public-link-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+}
+
+.public-link-row a {
+  overflow-wrap: anywhere;
+}
+
+.public-link-type {
+  font-size: 0.8rem;
+  font-weight: 700;
 }
 
 /* Two-panel layout */
@@ -395,6 +666,9 @@ export default {
   .pub-sidebar { flex: none; width: 100%; border-right: none; border-bottom: 1px solid var(--extended-lavender-gray, #e2e8f0); }
   .sidebar-scroll { max-height: 250px; }
   .content-inner { padding: 1rem; }
+  .public-hosting-heading { flex-direction: column; }
+  .public-link-row { grid-template-columns: 1fr auto; }
+  .public-link-type { grid-column: 1 / -1; }
   .actions { flex-direction: column; }
   .actions button { width: 100%; }
 }
