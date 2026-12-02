@@ -224,8 +224,9 @@
                 @click="publishCurrentCollection('pdf')"
                 :disabled="saving || publishing"
                 class="publish-btn publish-pdf"
+                title="Publish the collection snapshot and download a PDF copy"
               >
-                {{ publishing ? 'Publishing...' : '📋 Publish as PDF' }}
+                {{ publishing ? 'Publishing...' : '📋 Publish & Download PDF' }}
               </button>
             </div>
             <div v-else class="empty-collection">
@@ -247,9 +248,9 @@
                   @click="publishCurrentCollection('pdf')"
                   :disabled="saving || publishing"
                   class="publish-btn-disabled"
-                  title="Save the collection and download a PDF"
+                  title="Publish the collection snapshot and download a PDF copy"
                 >
-                  {{ publishing ? 'Publishing...' : '📋 Publish as PDF' }}
+                  {{ publishing ? 'Publishing...' : '📋 Publish & Download PDF' }}
                 </button>
               </div>
             </div>

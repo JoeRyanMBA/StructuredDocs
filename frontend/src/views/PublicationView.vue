@@ -42,6 +42,7 @@
             spellcheck="false"
             :disabled="hostingSaving"
             @input="normalizeHostingSlugInput"
+            @blur="normalizeHostingSlug"
           />
           <small>Lowercase letters, numbers, and hyphens. The server validates the final value.</small>
         </label>
@@ -222,9 +223,18 @@ export default {
         .replace(/^-+|-+$/g, '')
     },
     normalizeHostingSlugInput(event) {
-      this.hostingSlug = this.normalizePublicSlug(event?.target?.value || this.hostingSlug)
+      this.hostingSlug = String(event?.target?.value || this.hostingSlug)
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-+/, '')
       this.hostingError = null
       this.hostingSuccess = null
+    },
+    normalizeHostingSlug() {
+      this.hostingSlug = this.normalizePublicSlug(this.hostingSlug)
     },
     canonicalPublicUrl(path) {
       if (!path || typeof window === 'undefined') return ''
@@ -241,6 +251,7 @@ export default {
       // Omitting the slug while disabling is intentional: it preserves the
       // publication's saved slug for a future re-enable.
       if (this.hostingEnabled) {
+        this.normalizeHostingSlug()
         payload.public_slug = this.hostingSlug
       }
 
