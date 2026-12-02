@@ -47,8 +47,9 @@
             @click="publishCollection(element.id, 'pdf', { filename: element.name, tagIds: [...audienceTagIds], beforePublish })"
             :disabled="publishing"
             class="publish-btn publish-pdf"
+            title="Publish the collection snapshot and download a PDF copy"
           >
-            {{ publishing ? 'Publishing...' : '📋 Publish as PDF' }}
+            {{ publishing ? 'Publishing...' : '📋 Publish & Download PDF' }}
           </button>
         </div>
         <div v-else-if="!element.topics || element.topics.length === 0" class="empty-collection">
@@ -66,9 +67,9 @@
               @click="publishCollection(element.id, 'pdf', { filename: element.name, tagIds: [...audienceTagIds], beforePublish })"
               :disabled="publishing"
               class="publish-btn-disabled"
-              title="Save the collection and download a PDF"
+              title="Publish the collection snapshot and download a PDF copy"
             >
-              {{ publishing ? 'Publishing...' : '📋 Publish as PDF' }}
+              {{ publishing ? 'Publishing...' : '📋 Publish & Download PDF' }}
             </button>
           </div>
         </div>

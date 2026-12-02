@@ -85,6 +85,13 @@ test('public hosting helpers normalize slugs and build canonical links', () => {
   const view = createView()
 
   assert.equal(view.normalizePublicSlug('  Déjà Vu Guide  '), 'deja-vu-guide')
+  view.normalizeHostingSlugInput({ target: { value: 'Admin-' } })
+  assert.equal(view.hostingSlug, 'admin-')
+  view.normalizeHostingSlugInput({ target: { value: 'Admin-Guide' } })
+  assert.equal(view.hostingSlug, 'admin-guide')
+  view.hostingSlug = 'admin-guide-'
+  view.normalizeHostingSlug()
+  assert.equal(view.hostingSlug, 'admin-guide')
   view.canonicalPublicUrl = component.methods.canonicalPublicUrl.bind(view)
   assert.equal(view.canonicalPublicUrl('/docs/guide/'), `${window.location.origin}/docs/guide/`)
 })

@@ -151,7 +151,7 @@ for (const [type, endpoint, filename] of [
     app.mount(container)
     try {
       const button = container.querySelector(type === 'pdf' ? '.publish-pdf' : '.publish-html')
-      assert.match(button.textContent, /Publish as/)
+      assert.match(button.textContent, type === 'pdf' ? /Publish & Download PDF/ : /Publish as/)
       button.click()
       await nextTick()
       assert.equal(button.disabled, true)
@@ -164,7 +164,7 @@ for (const [type, endpoint, filename] of [
       assert.equal(state.requests.length, 2)
       assert.equal(state.requests.at(-1)[1], `/api/publications/42/export/${endpoint}?tag_ids=7`)
       assert.equal(button.disabled, false)
-      assert.match(button.textContent, /Publish as/)
+      assert.match(button.textContent, type === 'pdf' ? /Publish & Download PDF/ : /Publish as/)
     } finally {
       app.unmount()
     }
