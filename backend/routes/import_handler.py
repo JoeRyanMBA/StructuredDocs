@@ -32,26 +32,30 @@ DOCX_MAX_ENTRY_BYTES = 50 * 1024 * 1024
 DOCX_MAX_EXPANDED_BYTES = 200 * 1024 * 1024
 
 
+class DocxValidationError(ValueError):
+    pass
+
+
 def _validate_docx_archive(file_content):
     try:
         with zipfile.ZipFile(io.BytesIO(file_content)) as archive:
             entries = archive.infolist()
             if len(entries) > DOCX_MAX_ENTRIES:
-                raise ValueError('DOCX archive contains too many entries')
+                raise DocxValidationError('DOCX archive contains too many entries')
             total = 0
             names = set()
             for entry in entries:
                 name = entry.filename.replace('\\', '/')
                 if name.startswith('/') or '..' in name.split('/') or name in names:
-                    raise ValueError('DOCX archive contains an unsafe or duplicate entry')
+                    raise DocxValidationError('DOCX archive contains an unsafe or duplicate entry')
                 names.add(name)
                 total += entry.file_size
                 if entry.file_size > DOCX_MAX_ENTRY_BYTES or total > DOCX_MAX_EXPANDED_BYTES:
-                    raise ValueError('DOCX archive exceeds the expanded size limit')
+                    raise DocxValidationError('DOCX archive exceeds the expanded size limit')
                 if entry.flag_bits & 1:
-                    raise ValueError('Encrypted DOCX entries are not supported')
+                    raise DocxValidationError('Encrypted DOCX entries are not supported')
     except zipfile.BadZipFile as exc:
-        raise ValueError('Invalid DOCX archive') from exc
+        raise DocxValidationError('Invalid DOCX archive') from exc
 
 def detect_heading_level_from_style(style_name: str):
     """Extract heading level (1-6) from a Word style name.
@@ -1354,9 +1358,9 @@ def _upload_file(source):
     if source == 'word':
         try:
             _validate_docx_archive(file.read())
-        except ValueError as exc:
+        except DocxValidationError as exc:
             current_app.logger.warning('Rejected DOCX upload: %s', exc)
-            return jsonify({'error': str(exc)}), 422
+            return jsonify({'error': 'Invalid or oversized DOCX archive'}), 422
         finally:
             file.stream.seek(0)
 

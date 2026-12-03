@@ -51,7 +51,7 @@ def test_docx_limits_reject_upload_before_conversion(import_app, monkeypatch):
         headers=_headers(),
     )
     assert response.status_code == 422
-    assert 'expanded size' in response.get_json()['error']
+    assert response.get_json()['error'] == 'Invalid or oversized DOCX archive'
     assert ImportDocument.query.count() == 0
     with pytest.raises(ValueError, match='expanded size'):
         import_handler._convert_docx_to_markdown_fallback(payload)
