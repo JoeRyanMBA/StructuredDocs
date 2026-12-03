@@ -1346,6 +1346,8 @@ class ReviewToken(db.Model):
 
     def is_valid(self):
         """Check if token is still valid for use"""
+        if self.review and self.review.status == 'declined':
+            return False, "Review has been declined"
         if not self.is_active:
             return False, "Token has been deactivated"
         

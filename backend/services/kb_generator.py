@@ -1075,11 +1075,17 @@ def generate_mobile_kb_html_inline(publication, tree):
             });
         }
 
-        function _escapeRe(s) { return s.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&'); }
-
-        function _highlight(text, query) {
-            if (!query) return text;
-            return text.replace(new RegExp('(' + _escapeRe(query) + ')', 'gi'), '<mark>$1</mark>');
+        function _highlight(element, text, query) {
+            const lower = text.toLowerCase(), needle = query.toLowerCase();
+            let start = 0, index;
+            while (needle && (index = lower.indexOf(needle, start)) !== -1) {
+                element.appendChild(document.createTextNode(text.slice(start, index)));
+                const mark = document.createElement('mark');
+                mark.textContent = text.slice(index, index + query.length);
+                element.appendChild(mark);
+                start = index + query.length;
+            }
+            element.appendChild(document.createTextNode(text.slice(start)));
         }
 
         function _snippet(text, query, maxLen) {
@@ -1111,7 +1117,10 @@ def generate_mobile_kb_html_inline(publication, tree):
             });
 
             if (hits.length === 0) {
-                resultsEl.innerHTML = '<div class="search-no-results">No results found for \\u201c' + query + '\\u201d</div>';
+                const empty = document.createElement('div');
+                empty.className = 'search-no-results';
+                empty.textContent = 'No results found for \\u201c' + query + '\\u201d';
+                resultsEl.appendChild(empty);
                 return;
             }
             countEl.textContent = hits.length + (hits.length === 1 ? ' result' : ' results');
@@ -1119,9 +1128,14 @@ def generate_mobile_kb_html_inline(publication, tree):
                 const snippet  = _snippet(item.text, query);
                 const div = document.createElement('div');
                 div.className = 'search-result-item';
-                div.innerHTML =
-                    '<div class="search-result-title">' + _highlight(item.title, query) + '</div>' +
-                    '<div class="search-result-snippet">' + _highlight(snippet, query) + '</div>';
+                const title = document.createElement('div');
+                title.className = 'search-result-title';
+                _highlight(title, item.title, query);
+                const description = document.createElement('div');
+                description.className = 'search-result-snippet';
+                _highlight(description, snippet, query);
+                div.appendChild(title);
+                div.appendChild(description);
                 div.addEventListener('click', function() { closeSearch(); showSection(item.id); });
                 resultsEl.appendChild(div);
             });

@@ -37,6 +37,24 @@ def _image_path(tmp_path):
     return str(path)
 
 
+def test_pdf_rejects_untrusted_layout_marker_sources(monkeypatch, tmp_path):
+    monkeypatch.setattr(pdf_generator, 'get_export_branding_settings', lambda: {'pdf_cover_background': '__none__'})
+    url = 'http://127.0.0.1:8080/private'
+    marker = pdf_generator._encode_pdf_layout_marker({
+        'src': url, 'width': 100, 'height': 100, 'mode': 'float',
+    })
+    assert convert_markdown_to_pdf_paragraphs(marker) == [marker]
+    image = Mock(side_effect=AssertionError('Untrusted URL reached ReportLab'))
+    monkeypatch.setattr(pdf_generator, 'Image', image)
+    publication = SimpleNamespace(id=1, title='Guide', description='', form_number='1')
+    with Flask(__name__).app_context():
+        pdf = pdf_generator.generate_pdf(publication, [
+            {'id': 1, 'title': 'Topic', 'content': marker, 'children': []},
+        ])
+    assert pdf.getvalue().startswith(b'%PDF')
+    image.assert_not_called()
+
+
 @pytest.mark.parametrize(
     'link_markup',
     [

@@ -320,6 +320,17 @@ def _decode_pdf_layout_marker(marker):
         return None
 
 
+def _is_safe_pdf_resolved_image(source, temp_dir):
+    if not isinstance(source, str) or not os.path.isabs(source):
+        return False
+    path = os.path.realpath(source)
+    if not os.path.isfile(path):
+        return False
+    if temp_dir and os.path.commonpath([os.path.realpath(temp_dir), path]) == os.path.realpath(temp_dir):
+        return True
+    return _resolve_local_image_path_for_pdf(path) == path
+
+
 def _collect_overlay_paragraphs(paragraphs, start_index):
     overlay_paragraphs = []
     while start_index < len(paragraphs):
@@ -1626,7 +1637,8 @@ def generate_pdf(publication, tree, config_type='default', background_image_path
                             continue
                         if para.startswith('__PDF_LAYOUT_IMG__:'):
                             layout = _decode_pdf_layout_marker(para)
-                            if not layout:
+                            if not isinstance(layout, dict) or not _is_safe_pdf_resolved_image(layout.get('src'), _pdf_temp_dir):
+                                _pdf_warning('PDF skipped unsafe positioned image source')
                                 continue
                             if layout.get('mode') == 'overlay':
                                 following_text, paragraph_index = _collect_overlay_paragraphs(
@@ -1714,6 +1726,9 @@ def generate_pdf(publication, tree, config_type='default', background_image_path
                             img_src = ''
                             try:
                                 _, img_src, img_w, img_h = para.split(':', 3)
+                                if not _is_safe_pdf_resolved_image(img_src, _pdf_temp_dir):
+                                    _pdf_warning('PDF skipped unsafe standalone image source')
+                                    continue
                                 width, height = fit_image(int(img_w), int(img_h))
                                 story.append(Image(img_src, width=width, height=height))
                             except Exception as exc:
