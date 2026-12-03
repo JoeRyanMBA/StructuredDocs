@@ -124,6 +124,34 @@ Domain and port map:
 - staging.structureddocs.online -> 127.0.0.1:28080
 - structureddocs.online -> 127.0.0.1:38080
 
+### Recover from a production SSH host-key mismatch
+
+If **Deploy Production Stack** reports `REMOTE HOST IDENTIFICATION HAS CHANGED`,
+stop and verify the host and port before changing the pinned key. This can
+indicate a server replacement or key rotation, but also a connection to the
+wrong host or a man-in-the-middle attack. Do not disable SSH host verification
+or trust an unverified `ssh-keyscan` result.
+
+1. Through a trusted VPS console or another authenticated out-of-band channel,
+   obtain the server's ED25519 host public key and its fingerprint:
+
+   ```bash
+   sudo cat /etc/ssh/ssh_host_ed25519_key.pub
+   sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+   ```
+
+2. Compare that fingerprint with the ED25519 fingerprint reported in the failed
+   job. If it differs, investigate the host, port, and network before proceeding.
+   The deploy user's `VPS_SSH_KEY` fingerprint is a different key.
+3. If the change is legitimate, update the effective `VPS_HOST_KEY` Actions
+   secret (check the `production` environment secret as well as the repository
+   secret). Its value must be a complete `known_hosts` line containing the
+   verified host public key: `hostname ssh-ed25519 <public-key>` for port 22, or
+   `[hostname]:port ssh-ed25519 <public-key>` for a non-default port. Use the
+   exact hostname configured in `VPS_HOST` and port in `VPS_PORT`.
+4. Re-run the failed deployment and approve it if the production environment
+   requires approval. Keep the existing key if the mismatch remains unexplained.
+
 ## 2. Important constraints in this repo
 
 Legacy production compose files may include fixed container names and shared defaults.
