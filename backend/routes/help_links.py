@@ -24,7 +24,7 @@ def list_help_links():
     try:
         user_id = get_jwt_identity()
         user = User.query.get(user_id)
-        if not user or getattr(user, 'role', None) != 'admin':
+        if not user or not getattr(user, 'active', False) or getattr(user, 'role', None) != 'admin':
             return jsonify({'error': 'Admin access required'}), 403
 
         links = HelpLink.query.order_by(HelpLink.feature_key).all()
@@ -41,7 +41,7 @@ def create_help_link():
     try:
         user_id = get_jwt_identity()
         user = User.query.get(user_id)
-        if not user or getattr(user, 'role', None) != 'admin':
+        if not user or not getattr(user, 'active', False) or getattr(user, 'role', None) != 'admin':
             return jsonify({'error': 'Admin access required'}), 403
 
         data = request.get_json() or {}
@@ -77,7 +77,7 @@ def update_help_link(link_id):
     try:
         user_id = get_jwt_identity()
         user = User.query.get(user_id)
-        if not user or getattr(user, 'role', None) != 'admin':
+        if not user or not getattr(user, 'active', False) or getattr(user, 'role', None) != 'admin':
             return jsonify({'error': 'Admin access required'}), 403
 
         link = HelpLink.query.get_or_404(link_id)

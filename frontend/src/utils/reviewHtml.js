@@ -1,3 +1,5 @@
+import DOMPurify from 'dompurify'
+
 const MEANINGFUL_VOID_TAGS = new Set([
   'img',
   'hr',
@@ -86,7 +88,8 @@ function normalizeListMarkup(container) {
 export function normalizeReviewHtml(html) {
   if (!html) return ''
 
-  const doc = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html')
+  const safeHtml = DOMPurify.sanitize(html, { USE_PROFILES: { html: true } })
+  const doc = new DOMParser().parseFromString(`<div>${safeHtml}</div>`, 'text/html')
   const container = doc.body.firstElementChild
   if (!container) return ''
 

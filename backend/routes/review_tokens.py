@@ -3,11 +3,14 @@
 import secrets
 from datetime import datetime, timedelta
 from flask import Blueprint, request, jsonify, render_template_string, current_app
-from ..models import db, ReviewToken, Review, ReviewFeedback, Topic
+from flask_jwt_extended import jwt_required, get_jwt_identity
+from ..models import db, ReviewToken, Review, ReviewFeedback, Topic, User
 from sqlalchemy.exc import IntegrityError
 from ..extensions import limiter
 from ..services.review_sequences import apply_topic_status_for_review, advance_sequence_for_review
 from ..utils.settings import get_setting
+from ..utils.review_identity import current_review_stakeholder
+from .topics import _sanitize_content
 
 review_tokens_bp = Blueprint('review_tokens_api', __name__)
 ACCESS_COUNT_WINDOW = timedelta(minutes=15)
@@ -18,14 +21,37 @@ def _token_rate_limit():
 def _feedback_rate_limit():
     return get_setting('review_feedback_rate_limit', '30 per hour')
 
+def _current_user():
+    try:
+        return db.session.get(User, int(get_jwt_identity()))
+    except (TypeError, ValueError):
+        return None
+
+def _is_admin(user):
+    return bool(
+        user
+        and getattr(user, 'active', False)
+        and getattr(user, 'role', None) == 'admin'
+    )
+
+def _can_manage_review(review, user, stakeholder):
+    if _is_admin(user):
+        return True
+    return bool(stakeholder and stakeholder.id in (review.reviewer_id, review.requested_by))
 
 @review_tokens_bp.route('/api/reviews/<int:review_id>/generate-token', methods=['POST'])
+@jwt_required()
 @limiter.limit(_token_rate_limit)
 def generate_review_token(review_id):
     """Generate a secure token for external reviewer access"""
     try:
         # Get the review
         review = Review.query.get_or_404(review_id)
+        stakeholder, error = current_review_stakeholder()
+        if error:
+            return error
+        if not _can_manage_review(review, _current_user(), stakeholder):
+            return jsonify({'error': 'Forbidden'}), 403
         
         data = request.get_json() or {}
         
@@ -148,6 +174,8 @@ def submit_review_feedback(token):
 
         if edited_content is not None and not isinstance(edited_content, str):
             edited_content = str(edited_content)
+        if edited_content is not None:
+            edited_content = _sanitize_content(edited_content)
         
         # Create feedback items
         created_items = []
@@ -255,10 +283,16 @@ def submit_review_feedback(token):
 
 
 @review_tokens_bp.route('/api/reviews/<int:review_id>/feedback', methods=['GET'])
+@jwt_required()
 def get_review_feedback(review_id):
     """Get structured feedback for a review (for authors)"""
     try:
         review = Review.query.get_or_404(review_id)
+        stakeholder, error = current_review_stakeholder()
+        if error:
+            return error
+        if not _can_manage_review(review, _current_user(), stakeholder):
+            return jsonify({'error': 'Forbidden'}), 403
         feedback_items = ReviewFeedback.query.filter_by(review_id=review_id).order_by(ReviewFeedback.created_at).all()
         
         return jsonify({
@@ -278,10 +312,19 @@ def get_review_feedback(review_id):
 
 
 @review_tokens_bp.route('/api/feedback/<int:feedback_id>/respond', methods=['PUT'])
+@jwt_required()
 def respond_to_feedback(feedback_id):
     """Author responds to specific feedback item"""
     try:
         feedback = ReviewFeedback.query.get_or_404(feedback_id)
+        review = db.session.get(Review, feedback.review_id)
+        stakeholder, error = current_review_stakeholder()
+        if error:
+            return error
+        if not review:
+            return jsonify({'error': 'Review not found'}), 404
+        if not (_is_admin(_current_user()) or (stakeholder and stakeholder.id == review.requested_by)):
+            return jsonify({'error': 'Forbidden'}), 403
         data = request.get_json()
         
         feedback.author_response = data.get('author_response')

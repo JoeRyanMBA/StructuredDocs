@@ -10,12 +10,17 @@ import traceback
 import tempfile
 import shutil
 import subprocess
-from urllib.parse import urlsplit
+import http.client
+import ssl
+from urllib.parse import urljoin, urlsplit
+import socket
+import ipaddress
 from datetime import datetime
 from html import escape, unescape
 from pathlib import Path
-import requests as _http
 from bs4 import BeautifulSoup
+import bleach
+from bleach.css_sanitizer import CSSSanitizer
 import mistune
 from reportlab.lib.pagesizes import letter, A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -446,6 +451,8 @@ def _resolve_local_image_path_for_pdf(src: str) -> str:
             os.path.join(static_root, 'images'),
             os.path.join(static_root, 'backgrounds'),
         ])
+        if getattr(current_app, 'static_folder', None):
+            candidate_roots.append(current_app.static_folder)
     except Exception:
         pass
 
@@ -598,6 +605,19 @@ def _resolve_pdf_image_source(src: str, temp_dir: str | None) -> str:
         registered_path = _resolve_registered_import_image_for_pdf(image_record, temp_dir)
         if registered_path:
             return registered_path
+
+    # Legacy pandoc references may retain only a media basename. Restrict this
+    # fallback to the PDF's private temp directory.
+    if temp_dir:
+        basename = os.path.basename(source)
+        try:
+            real_temp_dir = os.path.realpath(temp_dir)
+            for match in Path(real_temp_dir).rglob(basename):
+                real_match = os.path.realpath(str(match))
+                if real_match.startswith(real_temp_dir + os.sep) and match.is_file():
+                    return real_match
+        except (OSError, PermissionError):
+            pass
 
     # Match the KB export fallback for legacy Pandoc media paths that only
     # resolve by basename in the stored image directories.
@@ -1894,6 +1914,99 @@ def generate_pdf(publication, tree, config_type='default', background_image_path
     buffer.seek(0)
     return buffer
 
+def _resolve_public_http_url(url: str):
+    """Parse an HTTP URL and return only public IPs resolved for its hostname."""
+    try:
+        parsed = urlsplit(str(url).strip())
+        if (
+            parsed.scheme.lower() not in ('http', 'https')
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            return None, []
+        host = parsed.hostname.lower().rstrip('.')
+        if host in ('localhost', 'localhost.localdomain'):
+            return None, []
+        port = parsed.port or (443 if parsed.scheme.lower() == 'https' else 80)
+        try:
+            addresses = [ipaddress.ip_address(host)]
+        except ValueError:
+            addresses = list(dict.fromkeys(
+                ipaddress.ip_address(item[4][0])
+                for item in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            ))
+        if not addresses or any(
+            not address.is_global
+            or address.is_private
+            or address.is_loopback
+            or address.is_link_local
+            or address.is_multicast
+            or address.is_reserved
+            or address.is_unspecified
+            for address in addresses
+        ):
+            return None, []
+        return parsed, [str(address) for address in addresses]
+    except (OSError, socket.gaierror, ValueError):
+        return None, []
+
+
+def _new_pinned_connection(parsed_url, address, timeout):
+    """Create a connection pinned to a validated IP while keeping hostname TLS verification."""
+    host = parsed_url.hostname
+    port = parsed_url.port or (443 if parsed_url.scheme.lower() == 'https' else 80)
+
+    if parsed_url.scheme.lower() == 'https':
+        class PinnedHTTPSConnection(http.client.HTTPSConnection):
+            def connect(self):
+                sock = socket.create_connection((address, port), timeout=self.timeout)
+                self.sock = self._context.wrap_socket(sock, server_hostname=host)
+
+        return PinnedHTTPSConnection(host, port=port, timeout=timeout, context=ssl.create_default_context())
+
+    class PinnedHTTPConnection(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.create_connection((address, port), timeout=self.timeout)
+
+    return PinnedHTTPConnection(host, port=port, timeout=timeout)
+
+
+def _fetch_public_http_url(url, max_bytes=10 * 1024 * 1024):
+    parsed_url, addresses = _resolve_public_http_url(url)
+    if parsed_url is None:
+        return None
+
+    path = parsed_url.path or '/'
+    if parsed_url.query:
+        path += '?' + parsed_url.query
+    for address in addresses:
+        connection = _new_pinned_connection(parsed_url, address, timeout=10)
+        try:
+            connection.request(
+                'GET',
+                path,
+                headers={'User-Agent': 'StructuredDocs-PDF-Image/1.0'},
+            )
+            response = connection.getresponse()
+            headers = {key.lower(): value for key, value in response.getheaders()}
+            if response.status == 200:
+                content_length = headers.get('content-length')
+                if content_length and int(content_length) > max_bytes:
+                    return response.status, headers, None
+                body = response.read(max_bytes + 1)
+                if len(body) > max_bytes:
+                    body = None
+            else:
+                body = b''
+            return response.status, headers, body
+        except (OSError, http.client.HTTPException, ssl.SSLError, ValueError):
+            continue
+        finally:
+            connection.close()
+    return None
+
+
 def _download_image_for_pdf(url: str, temp_dir: str) -> str:
     """Download an external image URL to *temp_dir* and return the local path.
 
@@ -1901,10 +2014,24 @@ def _download_image_for_pdf(url: str, temp_dir: str) -> str:
     validated, so the caller can safely skip the image without crashing.
     """
     try:
-        resp = _http.get(url, timeout=10, stream=True)
-        if resp.status_code != 200:
+        redirect_count = 0
+        while redirect_count <= 5:
+            result = _fetch_public_http_url(url)
+            if not result:
+                return ''
+            status, headers, body = result
+            if status not in (301, 302, 303, 307, 308):
+                break
+            if redirect_count == 5:
+                return ''
+            location = headers.get('location')
+            if not location:
+                return ''
+            url = urljoin(url, location)
+            redirect_count += 1
+        if status != 200 or body is None:
             return ''
-        content_type = resp.headers.get('content-type', '')
+        content_type = headers.get('content-type', '')
         if 'png' in content_type:
             ext = '.png'
         elif 'gif' in content_type:
@@ -1928,8 +2055,7 @@ def _download_image_for_pdf(url: str, temp_dir: str) -> str:
                 ext = '.jpg'
         tmp_path = os.path.join(temp_dir, f'img_{abs(hash(url)) % 10**9}{ext}')
         with open(tmp_path, 'wb') as f:
-            for chunk in resp.iter_content(8192):
-                f.write(chunk)
+            f.write(body)
         return tmp_path
     except Exception:
         return ''
@@ -2577,24 +2703,18 @@ def convert_image_to_base64(image_src):
     - Falls back to the original src if the image cannot be found.
     """
     try:
-        # Absolute URLs work fine in a downloaded HTML file — leave them alone.
         if image_src.startswith('http://') or image_src.startswith('https://') or image_src.startswith('data:'):
             return image_src
 
-        candidate_paths = []
         normalized_src = str(image_src).strip().replace('\\', '/')
         if normalized_src.startswith('file://'):
             normalized_src = normalized_src[7:]
+        normalized_src = normalized_src.replace('\\', '/')
 
-        if normalized_src and os.path.exists(normalized_src):
-            candidate_paths.append(normalized_src)
-
-        if normalized_src.startswith('images/') and not normalized_src.startswith('/images/'):
-            normalized_src = '/' + normalized_src
-
-        # Strip well-known prefixes to get the bare filename / relative path.
         if normalized_src.startswith('/images/'):
             rel_path = normalized_src[len('/images/'):]
+        elif normalized_src.startswith('images/'):
+            rel_path = normalized_src[len('images/'):]
         elif normalized_src.startswith('/static/images/'):
             rel_path = normalized_src[len('/static/images/'):]
         elif normalized_src.startswith('static/images/'):
@@ -2602,14 +2722,7 @@ def convert_image_to_base64(image_src):
         else:
             rel_path = normalized_src.lstrip('/')
 
-        if rel_path:
-            candidate_paths.append(rel_path)
-
         basename = os.path.basename(normalized_src) or os.path.basename(rel_path)
-        if basename:
-            candidate_paths.append(basename)
-
-        # Search all directories the backend serves images from.
         candidate_roots = []
         try:
             static_root = os.path.join(current_app.root_path, 'static')
@@ -2617,6 +2730,8 @@ def convert_image_to_base64(image_src):
                 os.path.join(static_root, 'images'),
                 os.path.join(static_root, 'backgrounds'),
             ])
+            if getattr(current_app, 'static_folder', None):
+                candidate_roots.append(current_app.static_folder)
         except Exception:
             pass
         try:
@@ -2632,32 +2747,39 @@ def convert_image_to_base64(image_src):
         candidate_roots.append(resolve_local_storage_root())
         candidate_roots.append('/app/data/images')
 
-        # Allow absolute temp paths and pandoc-generated media refs to resolve by basename.
+        candidate_paths = []
         for root in candidate_roots:
             if root:
                 candidate_paths.append(os.path.join(root, rel_path))
                 if basename:
                     candidate_paths.append(os.path.join(root, basename))
+                    try:
+                        for match in Path(root).rglob(basename):
+                            if match.is_file():
+                                candidate_paths.append(str(match))
+                    except (OSError, PermissionError):
+                        pass
 
-        for temp_root in ('/tmp', '/var/tmp', '/private/tmp', '/app', os.path.expanduser('~')):
-            if not temp_root or not os.path.isdir(temp_root):
-                continue
-            if basename:
-                for match in Path(temp_root).rglob(basename):
-                    if match.is_file():
-                        candidate_paths.append(str(match))
+        # Legacy pandoc imports are allowed only from an explicit import temp subtree.
+        if normalized_src.startswith('/tmp/import_'):
+            candidate_paths.append(normalized_src)
 
         full_image_path = None
         for candidate in candidate_paths:
             candidate = candidate.strip()
             if not candidate:
                 continue
-            try:
-                if os.path.exists(candidate) and os.path.isfile(candidate):
-                    full_image_path = candidate
-                    break
-            except Exception:
-                continue
+            real_candidate = os.path.realpath(candidate)
+            allowed = any(
+                real_candidate == os.path.realpath(root)
+                or real_candidate.startswith(os.path.realpath(root) + os.sep)
+                for root in candidate_roots if root
+            )
+            if normalized_src.startswith('/tmp/import_') and real_candidate.startswith('/tmp/import_'):
+                allowed = True
+            if allowed and os.path.isfile(real_candidate):
+                full_image_path = real_candidate
+                break
 
         if not full_image_path:
             current_app.logger.debug(f"Warning: Image not found for '{image_src}' (searched {len(candidate_roots)} directories)")
@@ -2696,7 +2818,7 @@ def convert_markdown_to_html(markdown_text):
     
     # Images - handle both markdown format and direct HTML img tags, convert to base64
     def replace_markdown_image(match):
-        alt_text = match.group(1)
+        alt_text = escape(match.group(1), quote=True)
         image_src = match.group(2)
         base64_src = convert_image_to_base64(image_src)
         return f'<img src="{base64_src}" alt="{alt_text}" class="mobile-kb-image">'
@@ -2706,7 +2828,20 @@ def convert_markdown_to_html(markdown_text):
         image_src = match.group(2)
         post_attrs = match.group(3)
         base64_src = convert_image_to_base64(image_src)
-        return f'<img{pre_attrs}src="{base64_src}"{post_attrs} class="mobile-kb-image">'
+        alt_match = re.search(r'\balt\s*=\s*(["\'])(.*?)\1', pre_attrs + post_attrs, re.IGNORECASE)
+        alt_text = alt_match.group(2) if alt_match else ''
+        style_match = re.search(r'\bstyle\s*=\s*(["\'])(.*?)\1', pre_attrs + post_attrs, re.IGNORECASE)
+        style = style_match.group(2) if style_match else ''
+        safe_styles = []
+        for declaration in style.split(';'):
+            declaration = declaration.strip()
+            if re.match(r'^float\s*:\s*(left|right)$', declaration, re.IGNORECASE):
+                safe_styles.append(declaration)
+            elif re.match(r'^shape-outside\s*:\s*polygon\([^;{}]*\)$', declaration, re.IGNORECASE):
+                safe_styles.append(declaration)
+        style = '; '.join(safe_styles)
+        style_attr = f' style="{style}"' if style else ''
+        return f'<img src="{base64_src}" alt="{alt_text}" class="mobile-kb-image"{style_attr}>'
     
     html = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', replace_markdown_image, html)
     html = re.sub(r'<img([^>]*?)src="([^"]*)"([^>]*?)>', replace_html_image, html)
@@ -2816,4 +2951,29 @@ def convert_markdown_to_html(markdown_text):
     if in_list:
         result_lines.append(f'</{list_type}>')
     
-    return '\n'.join(result_lines)
+    rendered = '\n'.join(result_lines)
+    allowed_tags = set(bleach.ALLOWED_TAGS) | {
+        'p', 'h1', 'h2', 'h3', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+        'div', 'span', 'img', 'br', 'sup', 'sub',
+    }
+    allowed_attributes = {
+        '*': ['class', 'style', 'data-topic-id', 'data-list-level'],
+        'a': ['href', 'title', 'target'],
+        'img': ['src', 'alt', 'width', 'height'],
+        'td': ['colspan', 'rowspan'],
+        'th': ['colspan', 'rowspan', 'scope'],
+    }
+    css_sanitizer = CSSSanitizer(allowed_css_properties={
+        'float', 'shape-outside', 'width', 'height', 'max-width', 'max-height',
+        'text-align', 'margin', 'margin-left', 'margin-right',
+        'padding', 'border', 'border-radius', 'object-fit',
+    })
+    sanitized = bleach.clean(
+        rendered,
+        tags=allowed_tags,
+        attributes=allowed_attributes,
+        protocols=['http', 'https', 'mailto', 'data'],
+        strip=True,
+        css_sanitizer=css_sanitizer,
+    )
+    return sanitized.replace('<br>', '<br/>')

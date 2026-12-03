@@ -512,6 +512,8 @@ def public_document_html(slug):
     response = make_response(html_content)
     response.headers['Content-Type'] = 'text/html; charset=utf-8'
     response.headers.pop('Content-Disposition', None)
+    response.headers['Content-Security-Policy'] = "sandbox; default-src 'none'; img-src data: http: https:; style-src 'unsafe-inline'; script-src 'none'"
+    response.headers['X-Content-Type-Options'] = 'nosniff'
     return response
 
 

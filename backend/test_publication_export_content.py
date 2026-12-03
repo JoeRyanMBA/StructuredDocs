@@ -1,4 +1,5 @@
 import io
+from types import SimpleNamespace
 
 import pytest
 from flask import Flask
@@ -9,11 +10,33 @@ from backend.models import EntityTag, Publication, PublicationNode, Snippet, Tag
 from backend.routes import publications
 from backend.routes.publications import _select_publication_content
 from backend.services.kb_generator import _rewrite_internal_topic_links
+from backend.services.kb_generator import generate_mobile_kb_html_inline
 
 
 def test_empty_snapshot_uses_current_topic_content():
     assert _select_publication_content('', '<img src="current.png">') == '<img src="current.png">'
     assert _select_publication_content(None, 'current topic content') == 'current topic content'
+
+
+def test_mobile_kb_escapes_topic_and_publication_titles():
+    publication = SimpleNamespace(
+        title='<img src=x onerror=alert(1)>',
+        description='',
+        form_number='FORM',
+    )
+    tree = [{
+        'id': 1,
+        'topic_id': 1,
+        'title': '<script>alert(1)</script>',
+        'content': '<p>Safe</p>',
+        'children': [],
+    }]
+
+    html = generate_mobile_kb_html_inline(publication, tree)
+
+    assert '&lt;script&gt;alert(1)&lt;/script&gt;' in html
+    assert '<img src=x onerror=alert(1)>' not in html
+    assert '&lt;script&gt;' in html
 
 
 def test_non_empty_snapshot_remains_authoritative():

@@ -4,6 +4,7 @@ import json
 import base64
 import mimetypes
 from datetime import datetime
+from html import escape
 from bs4 import BeautifulSoup
 from .pdf_generator import convert_markdown_to_html
 from .export_branding import get_export_branding_settings, resolve_brand_asset_path
@@ -166,7 +167,7 @@ def generate_mobile_kb_html(publication, tree):
                 
             if node.get('children') and len(node.get('children', [])) > 0:
                 # Has children - clicking shows content and expands subtopics
-                html_content += f'{indent}            <button class="nav-link nav-expandable" onclick="showSection(\'section-{node["id"]}\'); expandTopic(\'{node["id"]}\', this)">{icon} {node["title"]}<span class="nav-expand-icon">▶</span></button>\n'
+                html_content += f'{indent}            <button class="nav-link nav-expandable" onclick="showSection(\'section-{node["id"]}\'); expandTopic(\'{node["id"]}\', this)">{icon} {escape(str(node["title"]))}<span class="nav-expand-icon">▶</span></button>\n'
                 # Add hidden subtopics container
                 html_content += f'{indent}            <div class="nav-subtopics" id="subtopics-{node["id"]}" style="display: none;">\n'
                 # Recursively add children with indentation
@@ -174,7 +175,7 @@ def generate_mobile_kb_html(publication, tree):
                 html_content += f'{indent}            </div>\n'
             else:
                 # No children - direct link to content
-                html_content += f'{indent}            <button class="nav-link" onclick="showSection(\'section-{node["id"]}\')">{icon} {node["title"]}</button>\n'
+                html_content += f'{indent}            <button class="nav-link" onclick="showSection(\'section-{node["id"]}\')">{icon} {escape(str(node["title"]))}</button>\n'
             
         return html_content
     
@@ -246,7 +247,7 @@ def generate_mobile_kb_html(publication, tree):
 
             html += f'''
         <div id="section-{node["id"]}" class="content-section" data-topic-id="{node.get('topic_id', '')}">
-            <h1>{node["title"]}</h1>
+            <h1>{escape(str(node["title"]))}</h1>
             {content}
             {_topic_pagination_html(topic_ids, topic_positions[node["id"]])}
         </div>
@@ -266,7 +267,7 @@ def generate_mobile_kb_html(publication, tree):
     
     result = result.replace('<!-- Dynamic content sections will be inserted here -->', content_html)
     result = result.replace('{{ date }}', datetime.now().strftime('%B %d, %Y'))
-    result = result.replace('{{ publication_title }}', publication.title)
+    result = result.replace('{{ publication_title }}', escape(str(publication.title)))
     result = result.replace('{{ brand_name }}', branding['brand_name'])
     result = result.replace('{{ html_primary_color }}', branding['html_primary_color'])
     result = result.replace('{{ html_accent_color }}', branding['html_accent_color'])
@@ -1196,7 +1197,7 @@ def generate_mobile_kb_html_inline(publication, tree):
             if node["children"]:  # Parent topic with children
                 html += f'''
                 <div class="nav-parent">
-                    <a href="#" class="nav-link" onclick="showSection('section-{node["id"]}'); expandParent('{node["id"]}'); return false;">{node["title"]}</a>
+                    <a href="#" class="nav-link" onclick="showSection('section-{node["id"]}'); expandParent('{node["id"]}'); return false;">{escape(str(node["title"]))}</a>
                     <button class="nav-parent-toggle" data-toggle="{node["id"]}" onclick="toggleParent('{node["id"]}')" title="Toggle subtopics">▶</button>
                 </div>
                 <div class="nav-children" data-parent="{node["id"]}">
@@ -1205,7 +1206,7 @@ def generate_mobile_kb_html_inline(publication, tree):
                 '''
             else:  # Regular topic or child topic
                 css_class = "nav-link sub-item" if level > 0 else "nav-link"
-                html += f'<a href="#" class="{css_class}" onclick="showSection(\'section-{node["id"]}\')">{node["title"]}</a>\n'
+                html += f'<a href="#" class="{css_class}" onclick="showSection(\'section-{node["id"]}\')">{escape(str(node["title"]))}</a>\n'
                 if node["children"]:
                     html += build_nav_html(node["children"], level + 1)
         return html
@@ -1221,7 +1222,7 @@ def generate_mobile_kb_html_inline(publication, tree):
             content_html = convert_markdown_to_html(node["content"])
             html += f'''
             <div id="section-{node["id"]}" class="content-section" data-topic-id="{node.get('topic_id', '')}">
-                <h1>{node["title"]}</h1>
+                <h1>{escape(str(node["title"]))}</h1>
                 {content_html}
                 {_topic_pagination_html(topic_ids, topic_positions[node["id"]])}
             </div>
@@ -1243,8 +1244,8 @@ def generate_mobile_kb_html_inline(publication, tree):
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <meta name="apple-mobile-web-app-title" content="{publication.title}">
-    <title>{publication.title} - Mobile Knowledge Base</title>
+    <meta name="apple-mobile-web-app-title" content="{escape(str(publication.title), quote=True)}">
+    <title>{escape(str(publication.title))} - Mobile Knowledge Base</title>
     {mobile_css}
     {branding_css}
 </head>
@@ -1257,7 +1258,7 @@ def generate_mobile_kb_html_inline(publication, tree):
             <div class="kb-header-inner">
                 <button id="hamburger-btn" class="hamburger-btn" aria-label="Toggle menu" aria-expanded="false">☰</button>
                 <div class="kb-title-group">
-                    <h1 class="kb-title">{publication.title}</h1>
+                    <h1 class="kb-title">{escape(str(publication.title))}</h1>
                     <p class="kb-subtitle">Mobile Knowledge Base</p>
                 </div>
                 <button id="search-btn" class="search-btn" aria-label="Search">🔍</button>
