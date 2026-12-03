@@ -12,6 +12,11 @@ from ..models import db, Stakeholder, Project, ProjectStakeholder, Review, Revie
 
 stakeholders_bp = Blueprint('stakeholders', __name__, url_prefix='/api/stakeholders')
 
+def _admin_access_error():
+    from .users import _require_admin
+    _, error = _require_admin()
+    return error
+
 def parse_expertise_areas(expertise_data):
     """Helper function to parse expertise areas from various input formats"""
     if isinstance(expertise_data, str):
@@ -26,6 +31,9 @@ def parse_expertise_areas(expertise_data):
 @jwt_required()
 def list_stakeholders():
     """Get all stakeholders"""
+    error = _admin_access_error()
+    if error:
+        return error
     try:
         stakeholders = Stakeholder.query.order_by(Stakeholder.name).all()
 
@@ -69,6 +77,9 @@ def list_stakeholders():
 @jwt_required()
 def create_stakeholder():
     """Create a new stakeholder"""
+    error = _admin_access_error()
+    if error:
+        return error
     try:
         data = request.get_json()
         
@@ -107,6 +118,9 @@ def create_stakeholder():
 @jwt_required()
 def get_stakeholder(stakeholder_id):
     """Get a specific stakeholder"""
+    error = _admin_access_error()
+    if error:
+        return error
     try:
         # stakeholder = Stakeholder.query.get_or_404(stakeholder_id)
         # return jsonify(stakeholder.to_dict())
@@ -135,6 +149,9 @@ def get_stakeholder(stakeholder_id):
 @jwt_required()
 def update_stakeholder(stakeholder_id):
     """Update a stakeholder"""
+    error = _admin_access_error()
+    if error:
+        return error
     try:
         stakeholder = Stakeholder.query.get_or_404(stakeholder_id)
         data = request.get_json()
@@ -175,6 +192,9 @@ def update_stakeholder(stakeholder_id):
 @jwt_required()
 def delete_stakeholder(stakeholder_id):
     """Deactivate a stakeholder (soft delete)"""
+    error = _admin_access_error()
+    if error:
+        return error
     try:
         stakeholder = Stakeholder.query.get_or_404(stakeholder_id)
         stakeholder.active = False
@@ -189,6 +209,9 @@ def delete_stakeholder(stakeholder_id):
 @jwt_required()
 def search_stakeholders():
     """Search stakeholders by various criteria"""
+    error = _admin_access_error()
+    if error:
+        return error
     try:
         search_term = request.args.get('q', '').strip()
         expertise = request.args.get('expertise', '').strip()

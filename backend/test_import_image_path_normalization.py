@@ -99,6 +99,17 @@ def test_resolve_local_storage_root_uses_repo_local_data_directory_when_env_unse
     assert root.endswith('/data/images') or root.endswith('/backend/static/images')
 
 
+def test_convert_image_to_base64_rejects_files_outside_image_roots(tmp_path):
+    secret = tmp_path / 'secret.txt'
+    secret.write_text('private contents')
+
+    app = Flask(__name__)
+    with app.app_context():
+        result = convert_image_to_base64(str(secret))
+
+    assert result == str(secret)
+
+
 def test_convert_image_to_base64_can_resolve_imported_image_from_local_storage_root(tmp_path, monkeypatch):
     storage_root = tmp_path / 'custom-images'
     storage_root.mkdir()
@@ -137,6 +148,16 @@ def test_convert_markdown_to_html_unescapes_escaped_dollar_signs():
 
     assert r'\$' not in html
     assert '$5 and $6' in html
+
+
+def test_convert_markdown_to_html_escapes_image_alt_text_and_strips_event_handlers():
+    html = convert_markdown_to_html(
+        '![<script>alert(1)</script>](https://example.com/image.png)'
+        '<img src="https://example.com/image.png" alt="x" onerror="alert(1)">'
+    )
+
+    assert '<script>' not in html
+    assert 'onerror=' not in html
 
 
 def test_convert_markdown_to_html_coalesces_soft_wrapped_paragraph_lines():
@@ -186,12 +207,12 @@ def test_convert_markdown_to_html_resolves_canonical_import_paths_without_leadin
 
 
 def test_convert_image_to_base64_resolves_image_from_static_backgrounds_folder(tmp_path):
-    app = Flask(__name__)
     backgrounds_dir = tmp_path / 'backgrounds'
     backgrounds_dir.mkdir()
     asset_path = backgrounds_dir / 'uploaded_logo.png'
     asset_path.write_bytes(b'fake-branding-bytes')
 
+    app = Flask(__name__, static_folder=str(backgrounds_dir))
     with app.app_context():
         app.config['STATIC_FOLDER'] = str(backgrounds_dir)
         result = convert_image_to_base64('uploaded_logo.png')

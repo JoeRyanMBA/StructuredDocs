@@ -1,14 +1,38 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from ..models import db, Notification, User
+from sqlalchemy import or_
 
 notifications_bp = Blueprint('notifications', __name__, url_prefix='/api/notifications')
+
+def _user_id():
+    try:
+        return int(get_jwt_identity())
+    except (TypeError, ValueError):
+        return None
+
+def _is_admin():
+    user_id = _user_id()
+    user = db.session.get(User, user_id) if user_id is not None else None
+    return bool(user and getattr(user, 'active', False) and user.role == 'admin')
+
+def _admin_error():
+    if not _is_admin():
+        return jsonify({'error': 'Admin access required'}), 403
+    return None
 
 @notifications_bp.route('', methods=['GET'])
 @jwt_required()
 def get_notifications():
     include_inactive = request.args.get('include_inactive', 'false').lower() == 'true'
-    query = Notification.query
+    if include_inactive:
+        error = _admin_error()
+        if error:
+            return error
+    user_id = _user_id()
+    query = Notification.query.filter(
+        or_(Notification.user_id.is_(None), Notification.user_id == user_id)
+    )
     if not include_inactive:
         query = query.filter_by(is_active=True)
     notifications = query.order_by(Notification.date.desc()).all()
@@ -17,7 +41,10 @@ def get_notifications():
 @notifications_bp.route('', methods=['POST'])
 @jwt_required()
 def create_notification():
-    data = request.json
+    error = _admin_error()
+    if error:
+        return error
+    data = request.get_json(silent=True) or {}
     title = data.get('title')
     message = data.get('message')
     link = data.get('link')
@@ -40,6 +67,8 @@ def create_notification():
 @jwt_required()
 def mark_notification_read(notification_id):
     notification = Notification.query.get_or_404(notification_id)
+    if not _is_admin() and notification.user_id != _user_id():
+        return jsonify({'error': 'Forbidden'}), 403
     notification.read = True
     db.session.commit()
     return jsonify(notification.to_dict())
@@ -48,11 +77,16 @@ def mark_notification_read(notification_id):
 @jwt_required()
 def get_notification(notification_id):
     notification = Notification.query.get_or_404(notification_id)
+    if not _is_admin() and notification.user_id not in (None, _user_id()):
+        return jsonify({'error': 'Forbidden'}), 403
     return jsonify(notification.to_dict())
 
 @notifications_bp.route('/<int:notification_id>', methods=['PUT'])
 @jwt_required()
 def update_notification(notification_id):
+    error = _admin_error()
+    if error:
+        return error
     notification = Notification.query.get_or_404(notification_id)
     data = request.json or {}
     # Update allowed fields
@@ -76,6 +110,9 @@ def update_notification(notification_id):
 @notifications_bp.route('/<int:notification_id>/toggle', methods=['POST'])
 @jwt_required()
 def toggle_notification(notification_id):
+    error = _admin_error()
+    if error:
+        return error
     notification = Notification.query.get_or_404(notification_id)
     notification.is_active = not notification.is_active
     db.session.commit()
@@ -84,6 +121,9 @@ def toggle_notification(notification_id):
 @notifications_bp.route('/<int:notification_id>', methods=['DELETE'])
 @jwt_required()
 def delete_notification(notification_id):
+    error = _admin_error()
+    if error:
+        return error
     notification = Notification.query.get_or_404(notification_id)
     db.session.delete(notification)
     db.session.commit()

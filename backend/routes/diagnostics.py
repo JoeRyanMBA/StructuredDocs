@@ -3,14 +3,24 @@ Diagnostics endpoint for troubleshooting storage and environment issues
 """
 import os
 from flask import Blueprint, jsonify
+from flask_jwt_extended import jwt_required
 from backend.utils.storage import get_storage_backend
 
 diagnostics_bp = Blueprint('diagnostics', __name__)
 
+def _admin_access_error():
+    from .users import _require_admin
+    _, error = _require_admin()
+    return error
+
 
 @diagnostics_bp.route('/diagnostics/storage', methods=['GET'])
+@jwt_required()
 def check_storage():
     """Check storage backend configuration"""
+    error = _admin_access_error()
+    if error:
+        return error
     
     # Check environment variables
     env_vars = {

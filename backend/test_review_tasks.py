@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from threading import Barrier
 
 import pytest
@@ -6,9 +7,10 @@ from flask import Flask
 from flask_jwt_extended import create_access_token
 
 from backend.extensions import db, jwt
-from backend.models import Review, ReviewSequence, Stakeholder, Topic, User
+from backend.models import Review, ReviewSequence, ReviewToken, Stakeholder, Topic, User
 from backend.routes.bulk_reviews import bulk_reviews_bp
 from backend.routes.reviews import reviews_bp
+from backend.routes.review_tokens import review_tokens_bp
 from backend.routes.sequences import sequences_bp
 from backend.routes.topics import topics_bp
 
@@ -23,7 +25,7 @@ def review_app(monkeypatch, tmp_path):
     )
     db.init_app(app)
     jwt.init_app(app)
-    for blueprint in (reviews_bp, bulk_reviews_bp, sequences_bp, topics_bp):
+    for blueprint in (reviews_bp, review_tokens_bp, bulk_reviews_bp, sequences_bp, topics_bp):
         app.register_blueprint(blueprint)
     monkeypatch.setattr('backend.routes.reviews.email_service.send_review_notification', lambda **kwargs: True)
     monkeypatch.setattr('backend.routes.bulk_reviews.email_service.send_bulk_review_notification', lambda **kwargs: True)
@@ -210,6 +212,67 @@ def test_review_moves_from_sent_and_assigned_to_both_completed_lists(review_app)
     assert sender_tasks['completed'][0]['id'] == review_id
     assert 'review_notes' not in sender_tasks['completed'][0]
     assert reviewer_tasks['completed'][0]['review_notes'] == 'Private'
+
+
+def test_non_assigned_user_cannot_submit_review(review_app):
+    db.session.add_all([
+        User(id=1, name='Sender', email='sender@example.com'),
+        User(id=2, name='Reviewer', email='reviewer@example.com'),
+        User(id=3, name='Other', email='other@example.com'),
+        Stakeholder(id=10, name='Sender', email='sender@example.com'),
+        Stakeholder(id=11, name='Reviewer', email='reviewer@example.com', can_review=True),
+        Stakeholder(id=12, name='Other', email='other@example.com'),
+        Topic(id=1, title='Example'),
+        Review(topic_id=1, requested_by=10, reviewer_id=11, status='in_progress', review_notes='Private'),
+    ])
+    db.session.commit()
+    client = review_app.test_client()
+    review = Review.query.one()
+
+    response = client.post(
+        f'/api/reviews/{review.id}/submit',
+        json={'recommendation': 'approve', 'review_notes': 'Changed'},
+        headers=auth(3),
+    )
+
+    assert response.status_code == 403
+    db.session.refresh(review)
+    assert review.status == 'in_progress'
+    assert review.review_notes == 'Private'
+
+
+def test_token_submitted_review_html_is_sanitized(review_app):
+    db.session.add_all([
+        User(id=1, name='Sender', email='sender@example.com'),
+        Stakeholder(id=10, name='Sender', email='sender@example.com'),
+        Stakeholder(id=11, name='Reviewer', email='reviewer@example.com', can_review=True),
+        Topic(id=1, title='Example'),
+    ])
+    db.session.flush()
+    review = Review(topic_id=1, requested_by=10, reviewer_id=11, status='pending')
+    db.session.add(review)
+    db.session.flush()
+    token = ReviewToken(
+        token='safe-test-token',
+        review_id=review.id,
+        reviewer_email='reviewer@example.com',
+        expires_at=datetime.now() + timedelta(days=1),
+    )
+    db.session.add(token)
+    db.session.commit()
+
+    response = review_app.test_client().post(
+        '/api/review/safe-test-token/feedback',
+        json={
+            'recommendation': 'approve_with_changes',
+            'edited_content': '<p>Safe</p><img src=x onerror=alert(1)><script>alert(2)</script>',
+        },
+    )
+
+    assert response.status_code == 201
+    assert review.edited_content.startswith('<p>Safe</p><img src="x">')
+    assert '<script' not in review.edited_content
+    assert 'onerror=' not in review.edited_content
 
 
 def test_sequential_review_keeps_requester_when_advancing(review_app):
