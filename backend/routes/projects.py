@@ -55,6 +55,8 @@ def archive_project(project_id):
         user = User.query.get(user_pk) if user_pk else None
         if not user:
             return jsonify({'error': 'User not found or session expired'}), 401
+        if not getattr(user, 'active', False):
+            return jsonify({'error': 'Account is inactive'}), 403
         is_admin = False
         try:
             if getattr(user, 'is_admin', False):

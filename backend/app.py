@@ -1019,6 +1019,13 @@ p { color: #666; }
             print(f"⚠️ Error applying specific limits: {_spec_e}")
 
         # Static file serving and other routes
+        def _image_response(response, filename):
+            if filename.lower().endswith('.svg'):
+                response.headers['Content-Disposition'] = 'attachment'
+                response.headers['Content-Security-Policy'] = "sandbox; default-src 'none'"
+                response.headers['X-Content-Type-Options'] = 'nosniff'
+            return response
+
         @app.route('/images/<path:filename>')
         @limiter.exempt
         def serve_image(filename):
@@ -1033,7 +1040,7 @@ p { color: #666; }
                 print(f"   Exists: {os.path.exists(full_path)}")
                 if os.path.exists(full_path):
                     print(f"   ✅ Found in dist, serving...")
-                    return send_from_directory(dist_images_dir, filename)
+                    return _image_response(send_from_directory(dist_images_dir, filename), filename)
 
                 # Fallback 1: unbuilt public images (useful when images added post-build)
                 public_images_dir = os.path.join(os.path.dirname(app.root_path), 'frontend', 'public', 'images')
@@ -1042,7 +1049,7 @@ p { color: #666; }
                 print(f"   Exists: {os.path.exists(full_public_path)}")
                 if os.path.exists(full_public_path):
                     print(f"   ✅ Found in public, serving...")
-                    return send_from_directory(public_images_dir, filename)
+                    return _image_response(send_from_directory(public_images_dir, filename), filename)
 
                 # Fallback 2: backend static images (ingestion backend path)
                 backend_images_dir = os.path.join(app.root_path, 'static', 'images')
@@ -1051,7 +1058,7 @@ p { color: #666; }
                 print(f"   Exists: {os.path.exists(full_backend_path)}")
                 if os.path.exists(full_backend_path):
                     print(f"   ✅ Found in backend, serving...")
-                    return send_from_directory(backend_images_dir, filename)
+                    return _image_response(send_from_directory(backend_images_dir, filename), filename)
 
                 # Fallback 3: configured image storage root and app-local writable storage
                 configured_root = (os.environ.get('IMAGE_STORAGE_ROOT') or '').strip()
@@ -1068,7 +1075,7 @@ p { color: #666; }
                     print(f"   Exists: {os.path.exists(candidate_path)}")
                     if os.path.exists(candidate_path):
                         print(f"   ✅ Found in configured root, serving...")
-                        return send_from_directory(root, filename)
+                        return _image_response(send_from_directory(root, filename), filename)
 
                 # Debug: List what's actually in backend static images
                 print(f"❌ Not found in any location")

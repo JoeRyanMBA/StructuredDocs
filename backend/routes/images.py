@@ -2,8 +2,10 @@
 
 import os
 import uuid
+import io
 from flask import Blueprint, request, jsonify, current_app, send_from_directory
 from flask_jwt_extended import jwt_required
+from PIL import Image, UnidentifiedImageError
 from werkzeug.utils import secure_filename
 from datetime import datetime
 from ..models import db, ImportDocument, ImportImage
@@ -18,7 +20,15 @@ from ..utils.image_registry import (
 images_bp = Blueprint('images', __name__, url_prefix='/api/images')
 
 # Allowed file extensions for image uploads
-ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg'}
+ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'}
+IMAGE_FORMATS = {
+    'png': 'PNG',
+    'jpg': 'JPEG',
+    'jpeg': 'JPEG',
+    'gif': 'GIF',
+    'bmp': 'BMP',
+    'webp': 'WEBP',
+}
 
 
 def _require_admin_user():
@@ -32,7 +42,7 @@ def _require_admin_user():
         return None
 
     user = User.query.get(user_id)
-    if not user or getattr(user, 'role', None) != 'admin':
+    if not user or not getattr(user, 'active', False) or getattr(user, 'role', None) != 'admin':
         return None
     return user
 
@@ -203,6 +213,9 @@ def get_images():
 def upload_image():
     """Upload a new image"""
     try:
+        admin_user = _require_admin_user()
+        if not admin_user:
+            return jsonify({'error': 'Admin access required'}), 403
         # Check if the post request has the file part
         if 'image' not in request.files:
             return jsonify({'error': 'No file provided'}), 400
@@ -223,6 +236,13 @@ def upload_image():
             # Read upload into memory once so we can route through configured storage backend
             file_bytes = file.read()
             file_size = len(file_bytes)
+            try:
+                with Image.open(io.BytesIO(file_bytes)) as uploaded_image:
+                    if uploaded_image.format != IMAGE_FORMATS[ext.lower()]:
+                        return jsonify({'error': 'File contents do not match the image extension'}), 400
+                    uploaded_image.verify()
+            except (UnidentifiedImageError, OSError, ValueError):
+                return jsonify({'error': 'Uploaded file is not a valid raster image'}), 400
             content_type = file.mimetype or None
 
             storage = get_storage_backend()

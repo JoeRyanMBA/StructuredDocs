@@ -1,7 +1,7 @@
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from datetime import datetime, timedelta
-from ..models import db, Topic, Collection, ImportDocument, Review, Stakeholder, ProjectStakeholder, ReviewToken
+from ..models import db, Topic, Collection, ImportDocument, Review, Stakeholder, ProjectStakeholder, ReviewToken, User
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     # For type checking only to help Pylance understand names
@@ -18,16 +18,61 @@ logger = logging.getLogger(__name__)
 
 reviews_bp = Blueprint('reviews', __name__, url_prefix='/api/reviews')
 
+def _current_user():
+    identity = get_jwt_identity()
+    try:
+        return db.session.get(User, int(identity))
+    except (TypeError, ValueError):
+        return None
+
+def _is_admin(user):
+    return bool(
+        user
+        and getattr(user, 'active', False)
+        and getattr(user, 'role', None) == 'admin'
+    )
+
+def _can_access_review(review, user, stakeholder):
+    if _is_admin(user):
+        return True
+    if stakeholder is None:
+        return False
+    return stakeholder.id in (review.reviewer_id, review.requested_by)
+
+def _can_manage_review(review, user, stakeholder):
+    if _is_admin(user):
+        return True
+    return bool(stakeholder and stakeholder.id == review.reviewer_id)
+
 # Base GET endpoint for /api/reviews
 @reviews_bp.route('/', methods=['GET'])
 @jwt_required()
 def reviews_root():
-    """Base endpoint for reviews API - returns all reviews"""
+    """Return only reviews involving the authenticated stakeholder."""
     try:
-        reviews = Review.query.order_by(Review.requested_at.desc()).all()
-        return jsonify([review.to_dict() for review in reviews])
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        stakeholder, error = current_review_stakeholder()
+        if error:
+            return error
+        user = _current_user()
+        if _is_admin(user):
+            reviews = Review.query.order_by(Review.requested_at.desc()).all()
+        elif stakeholder:
+            reviews = Review.query.filter(
+                or_(Review.reviewer_id == stakeholder.id, Review.requested_by == stakeholder.id)
+            ).order_by(Review.requested_at.desc()).all()
+        else:
+            reviews = []
+
+        result = []
+        for review in reviews:
+            data = review.to_dict()
+            if not _is_admin(user) and review.reviewer_id != stakeholder.id:
+                data.pop('review_notes', None)
+            result.append(data)
+        return jsonify(result)
+    except Exception:
+        current_app.logger.exception('Failed to load reviews')
+        return jsonify({'error': 'Failed to load reviews'}), 500
 
 
 @reviews_bp.route('/tasks', methods=['GET'])
@@ -67,7 +112,15 @@ def get_review_details(review_id):
     """Get details for a specific review"""
     try:
         review = Review.query.get_or_404(review_id)
+        stakeholder, error = current_review_stakeholder()
+        if error:
+            return error
+        user = _current_user()
+        if not _can_access_review(review, user, stakeholder):
+            return jsonify({'error': 'Forbidden'}), 403
         data = review.to_dict()
+        if not _is_admin(user) and review.reviewer_id != stakeholder.id:
+            data.pop('review_notes', None)
         data['feedback_items'] = [item.to_dict() for item in review.feedback_items]
         return jsonify(data)
     except Exception as e:
@@ -217,6 +270,11 @@ def start_review(review_id):
     """Mark a review as started"""
     try:
         review = Review.query.get_or_404(review_id)
+        stakeholder, error = current_review_stakeholder()
+        if error:
+            return error
+        if not _can_manage_review(review, _current_user(), stakeholder):
+            return jsonify({'error': 'Forbidden'}), 403
         
         if review.status != 'pending':
             return jsonify({'error': 'Review is not in pending status'}), 400
@@ -241,6 +299,11 @@ def submit_review(review_id):
     """Submit completed review with feedback"""
     try:
         review = Review.query.get_or_404(review_id)
+        stakeholder, error = current_review_stakeholder()
+        if error:
+            return error
+        if not _can_manage_review(review, _current_user(), stakeholder):
+            return jsonify({'error': 'Forbidden'}), 403
         data = request.get_json()
         
         if review.status not in ['pending', 'in_progress']:

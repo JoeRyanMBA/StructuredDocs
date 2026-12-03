@@ -385,6 +385,8 @@ def bulk_delete_topics():
         if not current_user:
             current_app.logger.warning(f"User not found for ID: {user_pk}")
             return jsonify({'error': 'User not found or session expired'}), 401
+        if not getattr(current_user, 'active', False):
+            return jsonify({'error': 'Account is inactive'}), 403
         
         # Accept roles: admin or superadmin (fallback to role string) or boolean is_admin
         is_admin = False
