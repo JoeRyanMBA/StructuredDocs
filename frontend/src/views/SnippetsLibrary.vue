@@ -248,6 +248,7 @@
 import { listSnippets, createSnippet, updateSnippet, deleteSnippet, getSnippetUsage } from '@/api/snippets.js'
 import { marked } from 'marked'
 import { htmlToMarkdown } from '@/utils/htmlToMarkdown'
+import { sanitizeHtml } from '@/utils/sanitize'
 import TagEditor from '@/components/TagEditor.vue'
 import RichTextEditor from '@/components/RichTextEditor.vue'
 import axiosInstance from '@/api/axiosInstance'
@@ -305,7 +306,12 @@ export default {
     },
     renderedContent() {
       if (!this.form.content) return ''
-      try { return marked(this.form.content) } catch { return this.form.content }
+      try {
+        return sanitizeHtml(marked(this.form.content))
+      } catch (error) {
+        console.error('Failed to render snippet preview:', error)
+        return sanitizeHtml(this.form.content)
+      }
     },
   },
   async mounted() {

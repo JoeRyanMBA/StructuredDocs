@@ -333,6 +333,61 @@ def test_legacy_sequence_recovers_requester_from_its_existing_review(review_app)
     assert Review.query.filter_by(reviewer_id=11).one().requested_by == sender_id
 
 
+def test_review_lists_and_request_actions_are_scoped(review_app, monkeypatch):
+    db.session.add_all([
+        User(id=1, name='Sender', email='sender@example.com'),
+        User(id=2, name='Reviewer', email='reviewer@example.com'),
+        User(id=3, name='Other', email='other@example.com'),
+        User(id=4, name='Admin', email='admin@example.com', role='admin'),
+        Stakeholder(id=10, name='Sender', email='sender@example.com'),
+        Stakeholder(id=11, name='Reviewer', email='reviewer@example.com'),
+        Stakeholder(id=12, name='Other', email='other@example.com'),
+        Topic(id=1, title='Example'),
+    ])
+    db.session.flush()
+    db.session.add_all([
+        Review(id=1, topic_id=1, requested_by=10, reviewer_id=11, status='pending', review_notes='Private'),
+        Review(id=2, topic_id=1, requested_by=12, reviewer_id=12, status='pending', review_notes='Other private'),
+    ])
+    db.session.commit()
+    client = review_app.test_client()
+    assert client.get('/api/reviews/my-reviews?requester_id=10', headers=auth(3)).status_code == 403
+    assert client.get('/api/reviews/pending?reviewer_id=11', headers=auth(3)).status_code == 403
+    assert [r['id'] for r in client.get('/api/reviews/topic/1/reviews', headers=auth(3)).get_json()] == [2]
+    sent = client.get('/api/reviews/my-reviews', headers=auth(1)).get_json()
+    assert [r['id'] for r in sent] == [1]
+    assert 'review_notes' not in sent[0]
+    assert client.get('/api/reviews/pending', headers=auth(2)).get_json()[0]['review_notes'] == 'Private'
+    assert len(client.get('/api/reviews/pending', headers=auth(4)).get_json()) == 2
+    assert client.post('/api/reviews/1/follow-up', headers=auth(3)).status_code == 403
+    assert client.post('/api/reviews/1/cancel', headers=auth(2), json={}).status_code == 403
+    monkeypatch.setattr('backend.routes.reviews.email_service.send_review_reminder', lambda **kwargs: True)
+    assert client.post('/api/reviews/1/follow-up', headers=auth(1)).status_code == 200
+    assert client.post('/api/reviews/1/cancel', headers=auth(4), json={'notify_cancelled_reviewer': False}).status_code == 200
+
+
+@pytest.mark.parametrize('action', ['update', 'advance', 'pause', 'resume'])
+def test_sequence_actions_reject_unrelated_users(review_app, action):
+    db.session.add_all([
+        User(id=1, name='Sender', email='sender@example.com'),
+        User(id=2, name='Other', email='other@example.com'),
+        Stakeholder(id=10, name='Reviewer', email='reviewer@example.com', can_review=True),
+        Topic(id=1, title='Example'),
+    ])
+    db.session.commit()
+    client = review_app.test_client()
+    result = client.post('/api/sequences/', json={'topic_id': 1, 'reviewers': [{'reviewer_id': 10}]}, headers=auth(1))
+    assert result.status_code == 201
+    sequence = ReviewSequence.query.one()
+    before = sequence.status
+    assert client.post(f'/api/sequences/{sequence.id}/{action}', json={}, headers=auth(2)).status_code == 403
+    db.session.refresh(sequence)
+    assert sequence.status == before
+    if action == 'pause':
+        assert client.post(f'/api/sequences/{sequence.id}/pause', json={}, headers=auth(1)).status_code == 200
+        assert client.post(f'/api/sequences/{sequence.id}/resume', json={}, headers=auth(1)).status_code == 200
+
+
 @pytest.mark.parametrize('path,payload', [
     ('/api/reviews/request', {'topic_id': 1, 'reviewer_id': 1, 'requested_by': 1}),
     ('/api/reviews/bulk-request', {'topic_ids': [1, 2], 'reviewer_id': 1, 'requested_by': 1}),

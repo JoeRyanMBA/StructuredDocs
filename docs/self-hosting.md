@@ -419,6 +419,8 @@ chmod 777 /opt/structureddocs/data/images /opt/structureddocs/instance
 
 ### Database migration errors on startup
 Back up the affected environment's database before applying migrations.
+The user authentication version migration is required before deploying the
+account-deactivation security update.
 Run migrations manually:
 ```bash
 docker exec -it structureddocs_app python3 run_migrations_production.py

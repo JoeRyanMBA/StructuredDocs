@@ -62,8 +62,9 @@ def login():
                 if not user.active:
                     return jsonify({"msg": "This account has been deactivated"}), 403
                 # Use string identity to avoid 422 "Subject must be a string" issues in some environments
-                access_token = create_access_token(identity=str(user.id))
-                refresh_token = create_refresh_token(identity=str(user.id))
+                claims = {'auth_version': user.auth_version}
+                access_token = create_access_token(identity=str(user.id), additional_claims=claims)
+                refresh_token = create_refresh_token(identity=str(user.id), additional_claims=claims)
                 current_app.logger.debug("✅ Login successful")
                 resp = make_response(jsonify(access_token=access_token, refresh_token=refresh_token, user=user.to_dict()))
                 # Also set HttpOnly cookies so token is not accessible to JS
@@ -107,7 +108,7 @@ def refresh_token():
         user = None
     if not user or not user.active:
         return jsonify({"msg": "Account is deactivated"}), 401
-    new_access = create_access_token(identity=identity)
+    new_access = create_access_token(identity=identity, additional_claims={'auth_version': user.auth_version})
     resp = make_response(jsonify(access_token=new_access))
     set_access_cookies(resp, new_access)
     return resp, 200
@@ -284,6 +285,7 @@ def update_user(user_id):
             if user.active and not new_active:
                 if user.role == 'admin' and User.query.filter_by(role='admin', active=True).count() <= 1:
                     return jsonify({"error": "Cannot deactivate the last admin user"}), 409
+                user.auth_version += 1
             if user.active != new_active:
                 log_audit('deactivate' if not new_active else 'reactivate', 'user', user.id,
                           details={'name': user.name, 'email': user.email})
@@ -320,6 +322,8 @@ def delete_user(user_id):
             if admin_count <= 1:
                 return jsonify({"error": "Cannot delete the last admin user"}), 409
         
+        if user.active:
+            user.auth_version += 1
         user.active = False
         log_audit('deactivate', 'user', user.id, details={'name': user.name, 'email': user.email})
         db.session.commit()

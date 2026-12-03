@@ -28,8 +28,12 @@ test('renders image attributes without leaving them as visible Markdown text', (
 })
 
 test('sanitizes unsafe HTML from topic content', () => {
-  const html = sanitizeHtml(renderTopicMarkdown('<img src="/images/help.png" onerror="alert(1)">'))
+  const html = sanitizeHtml(renderTopicMarkdown(
+    '<img src="/images/help.png" onerror="alert(1)">\n\n[bad](javascript:alert(1))\n\n[good](https://example.com)'
+  ))
 
   assert.match(html, /<img src="\/images\/help\.png">/)
   assert.doesNotMatch(html, /onerror/)
+  assert.doesNotMatch(html, /javascript:/)
+  assert.match(html, /href="https:\/\/example.com"/)
 })

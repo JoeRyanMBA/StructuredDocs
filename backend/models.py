@@ -21,6 +21,7 @@ class User(db.Model):
         server_default='author'
     )
     active = db.Column(db.Boolean, nullable=False, default=True, server_default='1')
+    auth_version = db.Column(db.Integer, nullable=False, default=0, server_default='0')
     created_at = db.Column(
         db.DateTime,
         server_default=func.now(),
