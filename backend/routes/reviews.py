@@ -288,8 +288,12 @@ def start_review(review_id):
         if review.status != 'pending':
             return jsonify({'error': 'Review is not in pending status'}), 400
             
-        review.status = 'in_progress'
-        review.started_at = datetime.utcnow()
+        updated = Review.query.filter_by(id=review.id, status='pending').update(
+            {'status': 'in_progress', 'started_at': datetime.utcnow()}, synchronize_session='fetch'
+        )
+        if not updated:
+            db.session.rollback()
+            return jsonify({'error': 'Review is not in pending status'}), 409
         
         db.session.commit()
         
@@ -325,12 +329,19 @@ def submit_review(review_id):
         if data['recommendation'] not in ['approve', 'approve_with_changes', 'reject', 'needs_more_info']:
             return jsonify({'error': 'Invalid recommendation'}), 400
         
-        # Update review
-        review.status = 'completed'
-        review.completed_at = datetime.utcnow()
-        review.feedback = data.get('feedback', '')
-        review.recommendation = data['recommendation']
-        review.review_notes = data.get('review_notes', '')
+        updated = Review.query.filter(
+            Review.id == review.id,
+            Review.status.in_(('pending', 'in_progress')),
+        ).update({
+            'status': 'completed',
+            'completed_at': datetime.utcnow(),
+            'feedback': data.get('feedback', ''),
+            'recommendation': data['recommendation'],
+            'review_notes': data.get('review_notes', ''),
+        }, synchronize_session='fetch')
+        if not updated:
+            db.session.rollback()
+            return jsonify({'error': 'Review cannot be modified in current status'}), 409
         
         # Handle sequence advancement if this is part of a sequence
         sequence_advanced = False
@@ -492,6 +503,19 @@ def cancel_or_reassign_review(review_id):
                 return jsonify({'error': 'Selected replacement reviewer cannot perform reviews'}), 400
 
         now = datetime.utcnow()
+        actor_id = get_jwt_identity()
+        notes = (
+            f"Canceled by requester (user_id={actor_id})"
+            + (f". Reason: {cancellation_message}" if cancellation_message else '')
+        )
+        updated = Review.query.filter(
+            Review.id == review.id,
+            Review.status.in_(('pending', 'in_progress')),
+        ).update({'status': 'declined', 'completed_at': now, 'review_notes': notes},
+                 synchronize_session='fetch')
+        if not updated:
+            db.session.rollback()
+            return jsonify({'error': 'Review is no longer available for cancellation'}), 409
 
         # Deactivate any outstanding review links so old invitations cannot be used.
         active_tokens = ReviewToken.query.filter_by(review_id=review.id, is_active=True).all()
@@ -501,14 +525,6 @@ def cancel_or_reassign_review(review_id):
 
         previous_reviewer = review.reviewer
         previous_reviewer_name = previous_reviewer.name if previous_reviewer else None
-
-        actor_id = get_jwt_identity()
-        review.status = 'declined'
-        review.completed_at = now
-        review.review_notes = (
-            f"Canceled by requester (user_id={actor_id})"
-            + (f". Reason: {cancellation_message}" if cancellation_message else '')
-        )
 
         created_review = None
         created_token = None

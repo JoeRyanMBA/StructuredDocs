@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from flask import Blueprint, request, jsonify, current_app, make_response
 from flask_jwt_extended import (
     create_access_token, create_refresh_token,
-    jwt_required, get_jwt_identity,
+    jwt_required, get_jwt_identity, get_jwt,
     set_access_cookies, set_refresh_cookies, unset_jwt_cookies,
 )
 from sqlalchemy import func
@@ -108,15 +108,25 @@ def refresh_token():
         user = None
     if not user or not user.active:
         return jsonify({"msg": "Account is deactivated"}), 401
-    new_access = create_access_token(identity=identity, additional_claims={'auth_version': user.auth_version})
+    new_access = create_access_token(identity=identity, additional_claims={'auth_version': get_jwt().get('auth_version', 0)})
     resp = make_response(jsonify(access_token=new_access))
     set_access_cookies(resp, new_access)
     return resp, 200
 
 
 @users_bp.route('/logout', methods=['POST'])
+@jwt_required()
 def logout():
-    """Clear JWT HttpOnly cookies on logout."""
+    """Revoke all sessions for the account and clear JWT cookies."""
+    try:
+        User.query.filter_by(id=int(get_jwt_identity())).update(
+            {User.auth_version: User.auth_version + 1}, synchronize_session=False
+        )
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Failed to revoke sessions on logout')
+        return jsonify({'error': 'Unable to log out'}), 500
     resp = make_response(jsonify({'message': 'Logged out'}))
     unset_jwt_cookies(resp)
     return resp, 200

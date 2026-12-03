@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from ..models import db, Collection, Topic, collection_topic_tree, Project, Publication, PublicationNode, build_variable_mapping_for_collection, substitute_variables_in_text
 from ..services.export_branding import get_export_branding_template_for_collection
 from ..utils.audit import log_audit
+from .users import _require_admin
 
 collections_bp = Blueprint('collections', __name__, url_prefix='/api/collections')
 
@@ -928,6 +929,9 @@ def delete_collection(collection_id):
 
     Returns JSON: { message: str, deleted_id: int }
     """
+    _, error = _require_admin()
+    if error:
+        return error
     try:
         collection = Collection.query.get_or_404(collection_id)
 
@@ -957,6 +961,9 @@ def archive_collection(collection_id):
     Request body (optional): {"archived": true|false}
     Returns updated collection object.
     """
+    _, error = _require_admin()
+    if error:
+        return error
     try:
         collection = Collection.query.get_or_404(collection_id)
         data = request.get_json(silent=True) or {}

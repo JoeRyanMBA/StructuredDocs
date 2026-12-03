@@ -2,6 +2,8 @@
 
 StructuredDocs helps authors organize content into projects, collections, and topics, then review and publish that content. Sign in with the account provided by your administrator. Your role and your organization's configuration determine which pages and actions are available. In the navigation, **Projects** contains tasks, milestones, stakeholders, and tags; **Collections** contains collection, import, and publish pages; **Author** contains topics and snippets; and **Reviews** contains review tasks and history.
 
+Logging out signs your account out on all devices. An inactivity timeout also signs out all devices when the session can be revoked.
+
 On desktop, the navigation starts as an icon-only sidebar. Hover over it or move keyboard focus to a navigation link to expand the labels and submenus. It collapses when both the pointer and keyboard focus leave the sidebar. The expanded menu overlays the page without shifting your content. On mobile, use the menu button in the header to open and close navigation.
 
 ## Create a project
@@ -286,7 +288,7 @@ In **Collections > Publish**, use the publication list to preview, edit, refresh
 
 ### Host a publication publicly
 
-Open a publication preview and use **Public hosting** when a document should be
+Administrators can open a publication preview and use **Public hosting** when a document should be
 available on StructuredDocs.online. Publications are private by default. Enable
 public hosting, choose a unique URL slug, and save the settings. The page then
 provides stable HTML and PDF links:

@@ -1939,7 +1939,7 @@ export default {
       // Unlike renderedMarkdown, does NOT strip snippet wrappers so htmlToMarkdown can round-trip them.
       // Strip Pandoc-style image size attributes so they don't appear as literal text.
       const content = (this.content || '').replace(/(\!\[[^\]]*\]\([^)]+\))\{[^}]*\}/g, '$1')
-      return marked.parse(content, { breaks: false, gfm: true, html: true })
+      return sanitizeHtml(marked.parse(content, { breaks: false, gfm: true, html: true }))
     },
 
     async _initWysiwygContent() {
@@ -2016,7 +2016,7 @@ export default {
         if (visible) {
           const bodyHtml = snippet.content ? marked.parse(snippet.content) : ''
           const frag = document.createElement('div')
-          frag.innerHTML = bodyHtml
+          frag.innerHTML = sanitizeHtml(bodyHtml)
           el.replaceWith(...Array.from(frag.childNodes))
         } else {
           el.remove()
@@ -2027,7 +2027,7 @@ export default {
       // The base (renderedMarkdown) already has image warnings appended;
       // rebuild from the processed tmp and re-append those warnings.
       const base = document.createElement('div')
-      base.innerHTML = html
+      base.innerHTML = sanitizeHtml(html)
       // Remove any leftover stripped stubs from the base (renderedMarkdown stripped them)
       // and replace body with tmp's output + re-append warning banners
       const warnings = [...base.querySelectorAll('.image-warning')]
@@ -2037,10 +2037,26 @@ export default {
     },
 
     _buildSnippetPlaceholder(snippet) {
-      const snippetHtml = snippet.content ? marked.parse(snippet.content) : '<em>(empty snippet)</em>'
-      const tagInfo = snippet.tags && snippet.tags.length ? ' — ' + snippet.tags.map(t => t.name).join(', ') : ''
-      const tagIds = snippet.tags && snippet.tags.length ? snippet.tags.map(t => t.id).join(',') : ''
-      return `<div class="sd-snippet-ref" data-snippet-id="${snippet.id}" data-tag-ids="${tagIds}" contenteditable="false" style="border:2px dashed #205493;border-radius:6px;margin:0.5rem 0;overflow:hidden;"><div class="sd-snippet-header" style="background:#e8eef7;color:#205493;padding:0.2rem 0.75rem;font-size:0.8rem;font-style:italic;user-select:none;">📑 Snippet: <strong>${snippet.title}</strong>${tagInfo}</div><div class="sd-snippet-body" style="padding:0.25rem 0.75rem;">${snippetHtml}</div></div>`
+      const wrapper = document.createElement('div')
+      wrapper.className = 'sd-snippet-ref'
+      wrapper.dataset.snippetId = String(snippet.id)
+      wrapper.dataset.tagIds = (snippet.tags || []).map(t => t.id).join(',')
+      wrapper.setAttribute('contenteditable', 'false')
+      wrapper.style.cssText = 'border:2px dashed #205493;border-radius:6px;margin:0.5rem 0;overflow:hidden;'
+      const header = document.createElement('div')
+      header.className = 'sd-snippet-header'
+      header.style.cssText = 'background:#e8eef7;color:#205493;padding:0.2rem 0.75rem;font-size:0.8rem;font-style:italic;user-select:none;'
+      header.append('📑 Snippet: ')
+      const title = document.createElement('strong')
+      title.textContent = snippet.title || ''
+      header.append(title)
+      if (snippet.tags?.length) header.append(' — ' + snippet.tags.map(t => t.name).join(', '))
+      const body = document.createElement('div')
+      body.className = 'sd-snippet-body'
+      body.style.cssText = 'padding:0.25rem 0.75rem;'
+      body.innerHTML = sanitizeHtml(snippet.content ? marked.parse(snippet.content) : '<em>(empty snippet)</em>')
+      wrapper.append(header, body)
+      return wrapper.outerHTML
     },
 
     openCreateSnippet() {

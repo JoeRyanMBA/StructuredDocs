@@ -6,7 +6,7 @@ from flask import Flask
 from flask_jwt_extended import create_access_token
 
 from backend.extensions import db, jwt
-from backend.models import EntityTag, Publication, PublicationNode, Snippet, Tag, Topic
+from backend.models import EntityTag, Publication, PublicationNode, Snippet, Tag, Topic, User
 from backend.routes import publications
 from backend.routes.publications import _select_publication_content
 from backend.services.kb_generator import _rewrite_internal_topic_links
@@ -102,6 +102,10 @@ def publication_app(tmp_path):
     app.register_blueprint(publications.public_docs_bp)
     with app.app_context():
         db.create_all()
+        db.session.add_all([
+            User(id=1, name='Admin', email='admin@example.com', role='admin'),
+            User(id=2, name='Author', email='author@example.com', role='author'),
+        ])
         admin, other = Tag(name='Admin'), Tag(name='Other')
         pub = Publication(title='Guide')
         topics = [Topic(title=title, content=title) for title in (
@@ -260,6 +264,18 @@ def test_enable_and_disable_public_hosting_preserves_slug(publication_app):
     )
     assert cleared.status_code == 200
     assert cleared.json['public_slug'] is None
+
+
+@pytest.mark.parametrize('route', ['public', 'public-hosting'])
+def test_public_hosting_requires_admin(publication_app, route):
+    app, pub_id, _, _ = publication_app
+    response = app.test_client().patch(
+        f'/api/publications/{pub_id}/{route}',
+        json={'is_public': True},
+        headers={'Authorization': f'Bearer {create_access_token(identity="2")}'},
+    )
+    assert response.status_code == 403
+    assert db.session.get(Publication, pub_id).is_public is False
 
 
 def test_public_slug_conflict_returns_409(publication_app):

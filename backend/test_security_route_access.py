@@ -20,6 +20,7 @@ from backend.routes.notifications import notifications_bp
 from backend.routes.stakeholders import stakeholders_bp
 from backend.routes.users import users_bp
 from backend.routes.help_links import help_links_bp
+from backend.routes.collections import collections_bp
 
 
 @pytest.fixture
@@ -35,7 +36,7 @@ def security_app(tmp_path):
     jwt.init_app(app)
     for blueprint in (
         admin_bp, diagnostics_bp, feedback_bp, images_bp, metrics_bp,
-        notifications_bp, stakeholders_bp, users_bp, help_links_bp,
+        notifications_bp, stakeholders_bp, users_bp, help_links_bp, collections_bp,
     ):
         app.register_blueprint(blueprint)
     with app.app_context():
@@ -191,6 +192,31 @@ def test_deactivation_revokes_access_and_refresh_even_after_reactivation(securit
     assert login.status_code == 200
     fresh_headers = {'Authorization': f"Bearer {login.get_json()['access_token']}"}
     assert client.get('/api/notifications', headers=fresh_headers).status_code == 200
+
+
+def test_logout_revokes_all_access_and_refresh_tokens(security_app):
+    security_app.config['JWT_ENFORCE_ACTIVE_USER'] = True
+    with security_app.app_context():
+        db.session.get(User, 1).password_hash = generate_password_hash('password-for-test')
+        db.session.commit()
+        access = create_access_token(identity='1')
+        other_access = create_access_token(identity='1')
+        refresh = create_refresh_token(identity='1')
+    client = security_app.test_client()
+    assert client.post('/api/users/logout', headers={'Authorization': f'Bearer {access}'}).status_code == 200
+    assert client.get('/api/users/me', headers={'Authorization': f'Bearer {other_access}'}).status_code == 401
+    assert client.post('/api/users/refresh', headers={'Authorization': f'Bearer {refresh}'}).status_code == 401
+    login = client.post('/api/users/login', json={'email': 'user@example.com', 'password': 'password-for-test'})
+    assert login.status_code == 200
+    assert client.get('/api/users/me', headers={'Authorization': f"Bearer {login.json['access_token']}"}).status_code == 200
+
+
+@pytest.mark.parametrize(('method', 'url'), [
+    ('delete', '/api/collections/1'),
+    ('post', '/api/collections/1/archive'),
+])
+def test_collection_destructive_actions_require_admin(security_app, method, url):
+    assert getattr(security_app.test_client(), method)(url, headers=headers(security_app, 1)).status_code == 403
 
 
 def test_user_auth_version_migration_preserves_existing_rows():

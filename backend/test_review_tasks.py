@@ -7,7 +7,7 @@ from flask import Flask
 from flask_jwt_extended import create_access_token
 
 from backend.extensions import db, jwt
-from backend.models import Review, ReviewSequence, ReviewToken, Stakeholder, Topic, User
+from backend.models import Review, ReviewBatch, ReviewBatchToken, ReviewSequence, ReviewToken, Stakeholder, Topic, User
 from backend.routes.bulk_reviews import bulk_reviews_bp
 from backend.routes.reviews import reviews_bp
 from backend.routes.review_tokens import review_tokens_bp
@@ -273,6 +273,92 @@ def test_token_submitted_review_html_is_sanitized(review_app):
     assert review.edited_content.startswith('<p>Safe</p><img src="x">')
     assert '<script' not in review.edited_content
     assert 'onerror=' not in review.edited_content
+    repeat = review_app.test_client().post(
+        '/api/review/safe-test-token/feedback', json={'recommendation': 'reject'},
+    )
+    assert repeat.status_code == 409
+    assert review.recommendation == 'approve_with_changes'
+
+
+def test_declined_review_rejects_existing_and_new_tokens(review_app):
+    db.session.add_all([
+        User(id=1, name='Sender', email='sender@example.com'),
+        Stakeholder(id=10, name='Sender', email='sender@example.com'),
+        Stakeholder(id=11, name='Reviewer', email='reviewer@example.com', can_review=True),
+        Topic(id=1, title='Example'),
+    ])
+    db.session.flush()
+    review = Review(topic_id=1, requested_by=10, reviewer_id=11, status='declined')
+    db.session.add(review)
+    db.session.flush()
+    db.session.add(ReviewToken(token='declined-token', review_id=review.id,
+                               reviewer_email='reviewer@example.com',
+                               expires_at=datetime.now() + timedelta(days=1)))
+    db.session.commit()
+    client = review_app.test_client()
+    assert client.post(f'/api/reviews/{review.id}/generate-token', json={}, headers=auth(1)).status_code == 409
+    assert client.get('/api/review/declined-token').status_code == 403
+    assert client.post('/api/review/declined-token/feedback', json={'recommendation': 'approve'}).status_code == 403
+    assert review.status == 'declined'
+
+
+def test_bulk_feedback_cannot_be_submitted_twice(review_app):
+    db.session.add_all([
+        Stakeholder(id=10, name='Sender', email='sender@example.com'),
+        Stakeholder(id=11, name='Reviewer', email='reviewer@example.com', can_review=True),
+        Topic(id=1, title='First'), Topic(id=2, title='Second'),
+    ])
+    db.session.flush()
+    batch = ReviewBatch(requester_id=10, reviewer_id=11)
+    db.session.add(batch)
+    db.session.flush()
+    first = Review(topic_id=1, requested_by=10, reviewer_id=11, batch_id=batch.id)
+    second = Review(topic_id=2, requested_by=10, reviewer_id=11, batch_id=batch.id)
+    db.session.add_all([first, second, ReviewBatchToken(
+        token='batch-test-token', batch_id=batch.id, reviewer_email='reviewer@example.com',
+        expires_at=datetime.now() + timedelta(days=1),
+    )])
+    db.session.commit()
+    client = review_app.test_client()
+    def submit(review_id, recommendation):
+        return client.post(f'/api/bulk-review/batch-test-token/review/{review_id}/feedback',
+                           json={'recommendation': recommendation})
+    assert submit(first.id, 'approve').status_code == 201
+    assert submit(first.id, 'reject').status_code == 409
+    assert first.recommendation == 'approve'
+    assert submit(second.id, 'approve').status_code == 201
+    assert batch.status == 'completed'
+
+
+def test_concurrent_bulk_feedback_accepts_only_one_submission(review_app):
+    db.session.add_all([
+        Stakeholder(id=10, name='Sender', email='sender@example.com'),
+        Stakeholder(id=11, name='Reviewer', email='reviewer@example.com', can_review=True),
+        Topic(id=1, title='First'),
+    ])
+    db.session.flush()
+    batch = ReviewBatch(requester_id=10, reviewer_id=11)
+    db.session.add(batch)
+    db.session.flush()
+    review = Review(topic_id=1, requested_by=10, reviewer_id=11, batch_id=batch.id)
+    db.session.add_all([review, ReviewBatchToken(
+        token='concurrent-batch-token', batch_id=batch.id, reviewer_email='reviewer@example.com',
+        expires_at=datetime.now() + timedelta(days=1),
+    )])
+    db.session.commit()
+    review_id = review.id
+    barrier = Barrier(2)
+
+    def submit(recommendation):
+        barrier.wait()
+        return review_app.test_client().post(
+            f'/api/bulk-review/concurrent-batch-token/review/{review_id}/feedback',
+            json={'recommendation': recommendation},
+        ).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        statuses = list(executor.map(submit, ['approve', 'reject']))
+    assert sorted(statuses) == [201, 409]
 
 
 def test_sequential_review_keeps_requester_when_advancing(review_app):
