@@ -13,7 +13,7 @@ import { ref } from 'vue';
 import axios from 'axios';
 import { store } from '@/store';
 import router from '@/router';
-import { API_BASE } from '@/api/base.js';
+import { API_BASE, apiRequest } from '@/api/base.js';
 
 const INACTIVITY_TIMEOUT_MS  = 30 * 60 * 1000; // 30 min idle → show warning
 const WARNING_BEFORE_MS      =  5 * 60 * 1000; // 5 min grace after warning
@@ -63,9 +63,19 @@ function startCountdown(ms) {
   }, 1000);
 }
 
-function performLogout() {
+async function performLogout() {
   clearTimers();
   detachActivityListeners();
+  if (localStorage.getItem('access_token') || localStorage.getItem('refresh_token')) {
+    try {
+      await apiRequest('/api/users/logout', { method: 'POST' });
+    } catch (error) {
+      console.error('Unable to revoke sessions:', error);
+      extensionError.value = 'Unable to sign out securely. Please try again.';
+      showWarning.value = true;
+      return;
+    }
+  }
   showWarning.value = false;
   sessionExpired.value = false;
   extensionPending.value = false;
