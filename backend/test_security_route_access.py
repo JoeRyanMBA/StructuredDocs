@@ -1,8 +1,13 @@
 from io import BytesIO
+import importlib
 
 import pytest
 from flask import Flask
-from flask_jwt_extended import create_access_token
+from flask_jwt_extended import create_access_token, create_refresh_token
+from werkzeug.security import generate_password_hash
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import create_engine, text
 
 from backend.extensions import db, jwt
 from backend.models import FeedbackReport, Notification, User
@@ -13,6 +18,8 @@ from backend.routes.images import images_bp
 from backend.routes.metrics import metrics_bp
 from backend.routes.notifications import notifications_bp
 from backend.routes.stakeholders import stakeholders_bp
+from backend.routes.users import users_bp
+from backend.routes.help_links import help_links_bp
 
 
 @pytest.fixture
@@ -28,7 +35,7 @@ def security_app(tmp_path):
     jwt.init_app(app)
     for blueprint in (
         admin_bp, diagnostics_bp, feedback_bp, images_bp, metrics_bp,
-        notifications_bp, stakeholders_bp,
+        notifications_bp, stakeholders_bp, users_bp, help_links_bp,
     ):
         app.register_blueprint(blueprint)
     with app.app_context():
@@ -151,3 +158,50 @@ def test_svg_upload_is_rejected(security_app):
         content_type='multipart/form-data',
     )
     assert response.status_code == 400
+
+
+def test_inactive_admin_cannot_delete_help_links(security_app):
+    admin_headers = headers(security_app, 2)
+    with security_app.app_context():
+        db.session.get(User, 2).active = False
+        db.session.commit()
+    assert security_app.test_client().delete('/api/admin/help-links/1', headers=admin_headers).status_code == 403
+
+
+def test_deactivation_revokes_access_and_refresh_even_after_reactivation(security_app):
+    security_app.config['JWT_ENFORCE_ACTIVE_USER'] = True
+    with security_app.app_context():
+        user = db.session.get(User, 1)
+        user.password_hash = generate_password_hash('password-for-test')
+        db.session.commit()
+        access = create_access_token(identity='1')
+        refresh = create_refresh_token(identity='1')
+    client = security_app.test_client()
+    admin_headers = headers(security_app, 2)
+    access_headers = {'Authorization': f'Bearer {access}'}
+    refresh_headers = {'Authorization': f'Bearer {refresh}'}
+    assert client.get('/api/notifications', headers=access_headers).status_code == 200
+    assert client.delete('/api/users/1', headers=admin_headers).status_code == 200
+    assert client.get('/api/notifications', headers=access_headers).status_code == 401
+    assert client.post('/api/users/refresh', headers=refresh_headers).status_code == 401
+    assert client.put('/api/users/1', json={'active': True}, headers=admin_headers).status_code == 200
+    assert client.get('/api/notifications', headers=access_headers).status_code == 401
+    assert client.post('/api/users/refresh', headers=refresh_headers).status_code == 401
+    login = client.post('/api/users/login', json={'email': 'user@example.com', 'password': 'password-for-test'})
+    assert login.status_code == 200
+    fresh_headers = {'Authorization': f"Bearer {login.get_json()['access_token']}"}
+    assert client.get('/api/notifications', headers=fresh_headers).status_code == 200
+
+
+def test_user_auth_version_migration_preserves_existing_rows():
+    migration = importlib.import_module('backend.migrations.versions.20261203_add_user_auth_version')
+    engine = create_engine('sqlite://')
+    with engine.begin() as connection:
+        connection.execute(text('CREATE TABLE users (id INTEGER PRIMARY KEY)'))
+        connection.execute(text('INSERT INTO users (id) VALUES (1)'))
+        context = MigrationContext.configure(connection)
+        with Operations.context(context):
+            migration.upgrade()
+            assert connection.execute(text('SELECT auth_version FROM users WHERE id = 1')).scalar_one() == 0
+            migration.upgrade()
+            migration.downgrade()

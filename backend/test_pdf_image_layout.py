@@ -26,6 +26,11 @@ from backend.services.pdf_generator import (
 )
 
 
+@pytest.fixture(autouse=True)
+def image_storage_root(monkeypatch, tmp_path):
+    monkeypatch.setenv('IMAGE_STORAGE_ROOT', str(tmp_path))
+
+
 def _image_path(tmp_path):
     path = tmp_path / 'layout-sample.png'
     PILImage.new('RGB', (120, 80), 'blue').save(path)
@@ -89,6 +94,38 @@ def test_web_links_in_paragraphs_and_bullets_create_pdf_annotations(monkeypatch)
         pdf = pdf_generator.generate_pdf(publication, tree)
 
     assert pdf.getvalue().count(f'/URI ({url})'.encode()) == 2
+
+
+def test_pdf_cover_treats_publication_metadata_as_text(monkeypatch):
+    monkeypatch.setattr(pdf_generator, 'get_export_branding_settings', lambda: {'pdf_cover_background': '__none__'})
+    payload = '<img src="http://127.0.0.1:8123/private"/>'
+    publication = SimpleNamespace(id=1, title=payload, description=payload, form_number='1')
+
+    def reject_image(*args, **kwargs):
+        raise AssertionError('Publication metadata attempted to load an image')
+
+    monkeypatch.setattr('reportlab.platypus.paraparser.ImageReader', reject_image)
+    with Flask(__name__).app_context():
+        output = pdf_generator.generate_pdf(publication, [])
+
+    assert output.getvalue().startswith(b'%PDF')
+
+
+def test_pdf_local_image_resolution_stays_inside_allowed_roots(monkeypatch, tmp_path):
+    root = tmp_path / 'images'
+    root.mkdir()
+    image = root / 'safe.png'
+    image.write_bytes(b'image')
+    secret = tmp_path / 'secret.png'
+    secret.write_bytes(b'secret')
+    (root / 'link.png').symlink_to(secret)
+    monkeypatch.setenv('IMAGE_STORAGE_ROOT', str(root))
+    with Flask(__name__).app_context():
+        assert pdf_generator._resolve_local_image_path_for_pdf('/images/safe.png') == str(image)
+        assert pdf_generator._resolve_local_image_path_for_pdf(str(image)) == str(image)
+        assert pdf_generator._resolve_local_image_path_for_pdf(str(secret)) == ''
+        assert pdf_generator._resolve_local_image_path_for_pdf('/images/../secret.png') == ''
+        assert pdf_generator._resolve_local_image_path_for_pdf('/images/link.png') == ''
 
 
 @pytest.mark.parametrize('content', [

@@ -27,6 +27,18 @@ def test_normalize_import_image_public_url_preserves_remote_urls():
     assert normalize_import_image_public_url(url, document_id=5, filename='image.png') == url
 
 
+def test_html_export_rejects_unsafe_link_schemes():
+    with Flask(__name__).app_context():
+        html = convert_markdown_to_html(
+            '[unsafe](javascript:alert(1))\n\n'
+            '<a href="data:text/html,test">data link</a>\n\n'
+            '[safe](https://example.com)'
+        )
+    assert 'javascript:' not in html
+    assert 'href="data:' not in html
+    assert 'href="https://example.com"' in html
+
+
 def test_word_image_wrapping_is_preserved_in_html_for_square_and_tight_wraps():
         document_xml = '''<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
                 xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"

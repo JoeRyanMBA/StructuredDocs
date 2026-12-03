@@ -3,6 +3,7 @@ from flask_migrate import Migrate
 from flask_jwt_extended import JWTManager
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
+from flask import current_app
 import os
 
 try:
@@ -25,6 +26,18 @@ except Exception:  # pragma: no cover
 db = SQLAlchemy()
 migrate = Migrate()
 jwt = JWTManager()
+
+@jwt.token_in_blocklist_loader
+def _inactive_or_revoked_user(_header, payload):
+	if not current_app.config.get('JWT_ENFORCE_ACTIVE_USER', False):
+		return False
+	from .models import User
+	try:
+		user_id = int(payload.get('sub'))
+	except (TypeError, ValueError):
+		return True
+	user = db.session.get(User, user_id)
+	return not user or not user.active or payload.get('auth_version', 0) != user.auth_version
 
 # Choose storage backend for limiter (defaults to Redis if available)
 def _limiter_storage_uri() -> str:

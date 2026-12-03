@@ -7,6 +7,7 @@ from ..utils.image_registry import is_image_registry_document
 from ..utils.link_reference_codes import generate_unique_link_reference_code
 from ..extensions import limiter
 from ..utils.settings import get_setting
+from .topics import _sanitize_content
 
 def _import_rate_limit():
     return get_setting('import_rate_limit', '20 per hour')
@@ -26,6 +27,31 @@ import xml.etree.ElementTree as ET
 import_bp = Blueprint('import_handler', __name__, url_prefix='/api/import')
 SOURCES = ('word', 'markdown')
 PANDOC_TIMEOUT_SECONDS = int(os.environ.get('PANDOC_TIMEOUT_SECONDS', '900'))
+DOCX_MAX_ENTRIES = 10000
+DOCX_MAX_ENTRY_BYTES = 50 * 1024 * 1024
+DOCX_MAX_EXPANDED_BYTES = 200 * 1024 * 1024
+
+
+def _validate_docx_archive(file_content):
+    try:
+        with zipfile.ZipFile(io.BytesIO(file_content)) as archive:
+            entries = archive.infolist()
+            if len(entries) > DOCX_MAX_ENTRIES:
+                raise ValueError('DOCX archive contains too many entries')
+            total = 0
+            names = set()
+            for entry in entries:
+                name = entry.filename.replace('\\', '/')
+                if name.startswith('/') or '..' in name.split('/') or name in names:
+                    raise ValueError('DOCX archive contains an unsafe or duplicate entry')
+                names.add(name)
+                total += entry.file_size
+                if entry.file_size > DOCX_MAX_ENTRY_BYTES or total > DOCX_MAX_EXPANDED_BYTES:
+                    raise ValueError('DOCX archive exceeds the expanded size limit')
+                if entry.flag_bits & 1:
+                    raise ValueError('Encrypted DOCX entries are not supported')
+    except zipfile.BadZipFile as exc:
+        raise ValueError('Invalid DOCX archive') from exc
 
 def detect_heading_level_from_style(style_name: str):
     """Extract heading level (1-6) from a Word style name.
@@ -184,6 +210,7 @@ def _detect_docx_list_info(paragraph, num_kinds, style_kinds):
 
 def _convert_docx_to_markdown_fallback(file_content):
     """Best-effort DOCX to markdown conversion when pandoc is unavailable."""
+    _validate_docx_archive(file_content)
     doc = Document(io.BytesIO(file_content))
     num_kinds, style_kinds = _build_docx_numbering_maps(doc)
     blocks = []
@@ -336,6 +363,7 @@ def _preserve_docx_image_wrapping(file_content, markdown_content):
 
 def _convert_word_to_markdown(file_content, import_doc_id):
     """Convert Word document to Markdown using pandoc with proper image handling"""
+    _validate_docx_archive(file_content)
     try:
         # Create unique temporary directory for this import
         temp_base_dir = tempfile.mkdtemp(prefix=f'import_{import_doc_id}_')
@@ -529,6 +557,7 @@ def _extract_docx_media_fallback(file_content, temp_media_dir):
 
 def _convert_word_to_markdown_no_images(file_content):
     """Convert Word document to Markdown using pandoc without image processing"""
+    _validate_docx_archive(file_content)
     try:
         # Create unique temporary directory for this conversion
         temp_base_dir = tempfile.mkdtemp(prefix='temp_conversion_')
@@ -1322,6 +1351,15 @@ def _upload_file(source):
         current_app.logger.debug(f"UPLOAD: Missing file or invalid source. file={file}, source={source}")
         return jsonify({'error': 'Missing file or invalid source'}), 400
 
+    if source == 'word':
+        try:
+            _validate_docx_archive(file.read())
+        except ValueError as exc:
+            current_app.logger.warning('Rejected DOCX upload: %s', exc)
+            return jsonify({'error': str(exc)}), 422
+        finally:
+            file.stream.seek(0)
+
     try:
         if import_type == 'collection':
             return _import_as_collection(file, source)
@@ -1442,7 +1480,7 @@ def _import_as_topics(file, source, preserve_hierarchy=False):
             
             topic = Topic(
                 title=item['title'],
-                content=content
+                content=_sanitize_content(content)
             )
             db.session.add(topic)
             db.session.flush()  # get topic.id
@@ -1672,7 +1710,7 @@ def _import_as_bulk_collection_item(file, source):
     ).scalar()
     next_pos = (max_pos + 1) if max_pos is not None else 0
 
-    topic = Topic(title=title, content=content)
+    topic = Topic(title=title, content=_sanitize_content(content))
     db.session.add(topic)
     db.session.flush()
 
@@ -2001,7 +2039,7 @@ def _import_as_collection(file, source):
     # Pass 1: Create all topics first so every index is available
     for i, item in enumerate(hierarchical_items):
         content = _strip_fragment_links(_clean_topic_content(item['content']) if item['content'] else '')
-        topic = Topic(title=item['title'], content=content)
+        topic = Topic(title=item['title'], content=_sanitize_content(content))
         db.session.add(topic)
         db.session.flush()  # get topic.id
         created_topics.append(topic)
@@ -2250,7 +2288,7 @@ def commit_import(doc_id):
                 if len(parts) == 3:
                     title = parts[2]
 
-            topic = Topic(title=title, content=_strip_fragment_links(item.content))
+            topic = Topic(title=title, content=_sanitize_content(_strip_fragment_links(item.content)))
             db.session.add(topic)
             db.session.flush()  # get topic.id before commit
 

@@ -384,7 +384,7 @@ export default {
         // Fetch pending and user-scoped reviews in parallel
         const [pendingReviews, userReviews] = await Promise.all([
           getPendingReviews(),
-          this.currentUser.id ? getMyReviews(this.currentUser.id) : Promise.resolve([])
+          this.currentUser.id ? getMyReviews() : Promise.resolve([])
         ])
 
         // Merge with dedup by id; tag urgent rows

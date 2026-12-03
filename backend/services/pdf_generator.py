@@ -414,10 +414,6 @@ def _resolve_local_image_path_for_pdf(src: str) -> str:
     if not source:
         return ''
 
-    # Absolute local filesystem path
-    if os.path.isabs(source) and os.path.exists(source):
-        return source
-
     # Non-local sources are handled elsewhere
     if source.startswith(('http://', 'https://', 'data:')):
         return ''
@@ -470,9 +466,14 @@ def _resolve_local_image_path_for_pdf(src: str) -> str:
     for root in candidate_roots:
         if not root:
             continue
-        candidate = os.path.join(root, rel_path)
-        if os.path.exists(candidate):
-            return candidate
+        real_root = os.path.realpath(root)
+        candidates = [os.path.join(real_root, rel_path)]
+        if os.path.isabs(source):
+            candidates.insert(0, source)
+        for candidate in candidates:
+            real_candidate = os.path.realpath(candidate)
+            if os.path.commonpath([real_root, real_candidate]) == real_root and os.path.isfile(real_candidate):
+                return real_candidate
 
     return ''
 
@@ -1414,9 +1415,9 @@ def generate_pdf(publication, tree, config_type='default', background_image_path
             enhanced_title_style.textColor = custom_color
             enhanced_subtitle_style.textColor = custom_color
 
-        cover_text = [Paragraph(publication.title, enhanced_title_style)]
+        cover_text = [Paragraph(escape(publication.title), enhanced_title_style)]
         if publication.description:
-            cover_text.append(Paragraph(publication.description, enhanced_subtitle_style))
+            cover_text.append(Paragraph(escape(publication.description), enhanced_subtitle_style))
 
         cover_offset = 84
         if branding.get('pdf_cover_text_vertical_alignment') == 'center':
@@ -2760,10 +2761,6 @@ def convert_image_to_base64(image_src):
                     except (OSError, PermissionError):
                         pass
 
-        # Legacy pandoc imports are allowed only from an explicit import temp subtree.
-        if normalized_src.startswith('/tmp/import_'):
-            candidate_paths.append(normalized_src)
-
         full_image_path = None
         for candidate in candidate_paths:
             candidate = candidate.strip()
@@ -2775,8 +2772,6 @@ def convert_image_to_base64(image_src):
                 or real_candidate.startswith(os.path.realpath(root) + os.sep)
                 for root in candidate_roots if root
             )
-            if normalized_src.startswith('/tmp/import_') and real_candidate.startswith('/tmp/import_'):
-                allowed = True
             if allowed and os.path.isfile(real_candidate):
                 full_image_path = real_candidate
                 break
@@ -2963,6 +2958,13 @@ def convert_markdown_to_html(markdown_text):
         'td': ['colspan', 'rowspan'],
         'th': ['colspan', 'rowspan', 'scope'],
     }
+    def allow_attribute(tag, name, value):
+        if tag == 'a' and name == 'href':
+            normalized = re.sub(r'[\s\x00-\x20\x7f-\xa0]+', '', unescape(value)).lower()
+            if normalized.startswith('data:'):
+                return False
+        return name in allowed_attributes.get(tag, ()) or name in allowed_attributes['*']
+
     css_sanitizer = CSSSanitizer(allowed_css_properties={
         'float', 'shape-outside', 'width', 'height', 'max-width', 'max-height',
         'text-align', 'margin', 'margin-left', 'margin-right',
@@ -2971,7 +2973,7 @@ def convert_markdown_to_html(markdown_text):
     sanitized = bleach.clean(
         rendered,
         tags=allowed_tags,
-        attributes=allowed_attributes,
+        attributes=allow_attribute,
         protocols=['http', 'https', 'mailto', 'data'],
         strip=True,
         css_sanitizer=css_sanitizer,

@@ -211,7 +211,7 @@ def generate_mobile_kb_html(publication, tree):
             if has_children:
                 in_this_section = '<div class="in-this-section">\n<h2>In this section</h2>\n<ul class="section-links">\n'
                 for child in node['children']:
-                    in_this_section += f'<li><a href="#" onclick="showSection(\'section-{child["id"]}\'); return false;" class="section-link">📝 {child["title"]}</a></li>\n'
+                    in_this_section += f'<li><a href="#" onclick="showSection(\'section-{child["id"]}\'); return false;" class="section-link">📝 {escape(str(child["title"]))}</a></li>\n'
                 in_this_section += '</ul>\n</div>\n'
                 # Add the section navigation after the main content
                 if content == '<p>No content available.</p>':
@@ -232,15 +232,15 @@ def generate_mobile_kb_html(publication, tree):
                 related_links = []
                 # Add siblings
                 for sib in siblings:
-                    related_links.append(f'<li><a href="#" onclick="showSection(\'section-{sib["id"]}\'); return false;" class="section-link">📝 {sib["title"]}</a></li>')
+                    related_links.append(f'<li><a href="#" onclick="showSection(\'section-{sib["id"]}\'); return false;" class="section-link">📝 {escape(str(sib["title"]))}</a></li>')
                     # Also add their children (lower level)
                     if sib.get('children'):
                         for child in sib['children']:
-                            related_links.append(f'<li class="sub-related"><a href="#" onclick="showSection(\'section-{child["id"]}\'); return false;" class="section-link">📝 {child["title"]}</a></li>')
+                            related_links.append(f'<li class="sub-related"><a href="#" onclick="showSection(\'section-{child["id"]}\'); return false;" class="section-link">📝 {escape(str(child["title"]))}</a></li>')
                 # Add own children (should be none, but for completeness)
                 if node.get('children'):
                     for child in node['children']:
-                        related_links.append(f'<li class="sub-related"><a href="#" onclick="showSection(\'section-{child["id"]}\'); return false;" class="section-link">📝 {child["title"]}</a></li>')
+                        related_links.append(f'<li class="sub-related"><a href="#" onclick="showSection(\'section-{child["id"]}\'); return false;" class="section-link">📝 {escape(str(child["title"]))}</a></li>')
                 if related_links:
                     related_content_html = '<div class="related-content">\n<h2>Related content</h2>\n<ul class="section-links">\n' + '\n'.join(related_links) + '\n</ul>\n</div>\n'
                     content += f'\n{related_content_html}'
