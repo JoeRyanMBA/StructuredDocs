@@ -197,6 +197,10 @@ def _require_admin_or_api_key():
 @jwt_required()
 def get_admin_stats():
     """Get admin dashboard statistics including system metrics"""
+    from .users import _require_admin
+    _, error = _require_admin()
+    if error:
+        return error
     try:
         # Get user statistics
         total_users = User.query.count()
@@ -311,6 +315,10 @@ def get_admin_stats():
 @jwt_required()
 def get_recent_activity():
     """Get recent system activity"""
+    from .users import _require_admin
+    _, error = _require_admin()
+    if error:
+        return error
     try:
         activity_items = []
         
@@ -369,6 +377,10 @@ def get_recent_activity():
 @jwt_required()
 def get_system_logs():
     """Get recent system logs"""
+    from .users import _require_admin
+    _, error = _require_admin()
+    if error:
+        return error
     try:
         # For now, create some basic system log entries
         # In a real system, these would come from actual log files
@@ -501,6 +513,10 @@ def smtp_health_check():
 @jwt_required()
 def get_admin_users():
     """Get all users for admin management"""
+    from .users import _require_admin
+    _, error = _require_admin()
+    if error:
+        return error
     try:
         users = User.query.order_by(User.name).all()
         users_data = []
@@ -526,6 +542,10 @@ def get_admin_users():
 @jwt_required()
 def get_admin_notifications():
     """Get all notifications for admin management"""
+    from .users import _require_admin
+    _, error = _require_admin()
+    if error:
+        return error
     try:
         notifications = Notification.query.order_by(Notification.date.desc()).all()
         notifications_data = []

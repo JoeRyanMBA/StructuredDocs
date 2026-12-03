@@ -784,12 +784,11 @@ def test_svg_content_image_is_rasterized_for_pdf(tmp_path, monkeypatch):
 
 
 def test_downloaded_svg_keeps_its_format_for_pdf_rasterization(tmp_path, monkeypatch):
-    response = SimpleNamespace(
-        status_code=200,
-        headers={'content-type': 'image/svg+xml'},
-        iter_content=lambda _chunk_size: [b'<svg></svg>'],
+    monkeypatch.setattr(
+        pdf_generator,
+        '_fetch_public_http_url',
+        lambda _url: (200, {'content-type': 'image/svg+xml'}, b'<svg></svg>'),
     )
-    monkeypatch.setattr(pdf_generator._http, 'get', lambda *_args, **_kwargs: response)
 
     downloaded_path = pdf_generator._download_image_for_pdf(
         'https://cdn.example.com/topic-image.svg', str(tmp_path)
@@ -797,6 +796,62 @@ def test_downloaded_svg_keeps_its_format_for_pdf_rasterization(tmp_path, monkeyp
 
     assert downloaded_path.endswith('.svg')
     assert open(downloaded_path, 'rb').read() == b'<svg></svg>'
+
+
+def test_pdf_image_download_rejects_private_url(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(pdf_generator, '_new_pinned_connection', lambda *_args, **_kwargs: calls.append(True))
+
+    assert pdf_generator._download_image_for_pdf(
+        'http://127.0.0.1/admin', str(tmp_path)
+    ) == ''
+    assert calls == []
+
+
+def test_pdf_image_download_uses_the_ip_it_validated(monkeypatch):
+    dns_calls = []
+    pinned_addresses = []
+
+    def fake_getaddrinfo(host, port, type):
+        dns_calls.append((host, port, type))
+        address = '93.184.216.34' if len(dns_calls) == 1 else '127.0.0.1'
+        return [(2, 1, 6, '', (address, port))]
+
+    class FakeResponse:
+        status = 200
+
+        @staticmethod
+        def getheaders():
+            return [('content-type', 'image/png')]
+
+        @staticmethod
+        def read(_limit):
+            return b'image'
+
+    class FakeConnection:
+        def __init__(self, _parsed_url, address, timeout):
+            pinned_addresses.append(address)
+
+        @staticmethod
+        def request(*_args, **_kwargs):
+            return None
+
+        @staticmethod
+        def getresponse():
+            return FakeResponse()
+
+        @staticmethod
+        def close():
+            return None
+
+    monkeypatch.setattr(pdf_generator.socket, 'getaddrinfo', fake_getaddrinfo)
+    monkeypatch.setattr(pdf_generator, '_new_pinned_connection', FakeConnection)
+
+    result = pdf_generator._fetch_public_http_url('https://rebind.example/image.png')
+
+    assert result == (200, {'content-type': 'image/png'}, b'image')
+    assert len(dns_calls) == 1
+    assert pinned_addresses == ['93.184.216.34']
 
 
 def test_image_layout_flowables_build_pdf(tmp_path):

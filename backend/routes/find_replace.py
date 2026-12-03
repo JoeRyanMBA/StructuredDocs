@@ -80,7 +80,7 @@ def _require_admin():
     except (TypeError, ValueError):
         pass
     user = User.query.get(uid) if uid is not None else None
-    if not user or user.role != 'admin':
+    if not user or not getattr(user, 'active', False) or user.role != 'admin':
         return None, (jsonify({'error': 'Admin access required'}), 403)
     return user, None
 

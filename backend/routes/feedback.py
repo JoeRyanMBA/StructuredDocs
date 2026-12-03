@@ -5,6 +5,11 @@ import json
 
 feedback_bp = Blueprint('feedback', __name__, url_prefix='/api/feedback')
 
+def _admin_access_error():
+    from .users import _require_admin
+    _, error = _require_admin()
+    return error
+
 
 @feedback_bp.route('', methods=['POST'])
 @jwt_required()
@@ -55,6 +60,9 @@ def submit_feedback():
 @feedback_bp.route('', methods=['GET'])
 @jwt_required()
 def list_feedback():
+    error = _admin_access_error()
+    if error:
+        return error
     try:
         # Query params for filtering / sorting
         q = FeedbackReport.query
@@ -94,6 +102,9 @@ def list_feedback():
 @feedback_bp.route('/<int:report_id>', methods=['GET'])
 @jwt_required()
 def get_feedback(report_id):
+    error = _admin_access_error()
+    if error:
+        return error
     try:
         r = FeedbackReport.query.get_or_404(report_id)
         return jsonify(r.to_dict())
@@ -104,6 +115,9 @@ def get_feedback(report_id):
 @feedback_bp.route('/<int:report_id>', methods=['PATCH'])
 @jwt_required()
 def update_feedback(report_id):
+    error = _admin_access_error()
+    if error:
+        return error
     try:
         data = request.get_json() or {}
         r = FeedbackReport.query.get_or_404(report_id)
@@ -144,6 +158,9 @@ def update_feedback(report_id):
 @feedback_bp.route('/<int:report_id>', methods=['DELETE'])
 @jwt_required()
 def delete_feedback(report_id):
+    error = _admin_access_error()
+    if error:
+        return error
     try:
         r = FeedbackReport.query.get_or_404(report_id)
         # Soft-delete: mark archived via status
@@ -159,6 +176,9 @@ def delete_feedback(report_id):
 @feedback_bp.route('/<int:report_id>/update', methods=['POST'])
 @jwt_required()
 def post_update_feedback(report_id):
+    error = _admin_access_error()
+    if error:
+        return error
     try:
         data = request.get_json() or {}
         r = FeedbackReport.query.get_or_404(report_id)
@@ -196,6 +216,9 @@ def post_update_feedback(report_id):
 @feedback_bp.route('/<int:report_id>/archive', methods=['POST'])
 @jwt_required()
 def post_archive_feedback(report_id):
+    error = _admin_access_error()
+    if error:
+        return error
     try:
         r = FeedbackReport.query.get_or_404(report_id)
         r.status = 'archived'

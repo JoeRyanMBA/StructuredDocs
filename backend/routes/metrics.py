@@ -3,6 +3,7 @@ Backend route for system performance metrics
 """
 
 from flask import Blueprint, jsonify
+from flask_jwt_extended import jwt_required
 import os
 import sqlite3
 from datetime import datetime, timedelta
@@ -10,9 +11,18 @@ import json
 
 metrics_bp = Blueprint('metrics', __name__, url_prefix='/api/metrics')
 
+def _admin_access_error():
+    from .users import _require_admin
+    _, error = _require_admin()
+    return error
+
 @metrics_bp.route('/', methods=['GET'])
+@jwt_required()
 def get_performance_metrics():
     """Get comprehensive system performance metrics"""
+    error = _admin_access_error()
+    if error:
+        return error
     try:
         print("📊 Fetching performance metrics...")
         
