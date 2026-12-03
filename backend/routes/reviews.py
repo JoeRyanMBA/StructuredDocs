@@ -434,7 +434,7 @@ def follow_up_review(review_id):
             }), 200
                 
         except Exception as email_error:
-            current_app.logger.error(f" Follow-up email error: {str(email_error)}")
+            current_app.logger.exception("Follow-up email error")
             # Preserve action result even if email transport fails.
             review.follow_up_sent_at = datetime.utcnow()
             review.email_delivery_unavailable = True
@@ -443,11 +443,12 @@ def follow_up_review(review_id):
                 'message': 'Follow-up recorded, but email delivery failed',
                 'review': _visible_review(review, _current_user(), stakeholder),
                 'email_sent': False,
-                'warning': str(email_error)
+                'warning': 'Email delivery is unavailable. Check email service configuration.'
             }), 200
         
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception("Unexpected error while sending follow-up review reminder")
+        return jsonify({'error': 'An internal error has occurred.'}), 500
 
 
 @reviews_bp.route('/<int:review_id>/cancel', methods=['POST'])
