@@ -13,7 +13,7 @@ import { ref } from 'vue';
 import axios from 'axios';
 import { store } from '@/store';
 import router from '@/router';
-import { API_BASE } from '@/api/base.js';
+import { API_BASE, apiRequest } from '@/api/base.js';
 
 const INACTIVITY_TIMEOUT_MS  = 30 * 60 * 1000; // 30 min idle → show warning
 const WARNING_BEFORE_MS      =  5 * 60 * 1000; // 5 min grace after warning
@@ -63,9 +63,13 @@ function startCountdown(ms) {
   }, 1000);
 }
 
-function performLogout() {
+async function performLogout() {
   clearTimers();
   detachActivityListeners();
+  const revocation = Promise.resolve().then(() => (
+    apiRequest('/api/users/logout', { method: 'POST' })
+  ));
+
   showWarning.value = false;
   sessionExpired.value = false;
   extensionPending.value = false;
@@ -76,6 +80,12 @@ function performLogout() {
   localStorage.removeItem('isAuthenticated');
   delete axios.defaults.headers.common['Authorization'];
   router.push('/login');
+
+  try {
+    await revocation;
+  } catch (error) {
+    console.error('Unable to clear server-side session:', error);
+  }
 }
 
 /**
@@ -91,7 +101,9 @@ function showWarningThenLogout(gracePeriodMs, expired = false) {
   extensionError.value = '';
   showWarning.value = true;
   startCountdown(gracePeriodMs);
-  expiryTimer = setTimeout(() => performLogout(), gracePeriodMs);
+  expiryTimer = setTimeout(() => {
+    performLogout();
+  }, gracePeriodMs);
 }
 
 /** Schedule the inactivity warning + auto-logout timers from NOW. */
