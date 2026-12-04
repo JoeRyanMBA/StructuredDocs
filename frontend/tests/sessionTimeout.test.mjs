@@ -8,7 +8,7 @@ const nodeSource = source
   .replace("import axios from 'axios';", 'const axios = globalThis.__sessionAxios;')
   .replace("import { store } from '@/store';", 'const store = globalThis.__sessionStore;')
   .replace("import router from '@/router';", 'const router = globalThis.__sessionRouter;')
-  .replace("import { API_BASE } from '@/api/base.js';", "const API_BASE = '';")
+  .replace("import { API_BASE, apiRequest } from '@/api/base.js';", "const API_BASE = ''; const apiRequest = (...args) => globalThis.__sessionRequest(...args);")
 
 function jwtExpiringAt(epochSeconds) {
   const payload = Buffer.from(JSON.stringify({ exp: epochSeconds })).toString('base64url')
@@ -34,6 +34,7 @@ async function loadComposable(t, entries) {
   globalThis.__sessionAxios = { defaults: { headers: { common: {} } } }
   globalThis.__sessionStore = { setUser() {} }
   globalThis.__sessionRouter = { push() {} }
+  globalThis.__sessionRequest = async () => {}
 
   t.after(() => {
     delete globalThis.localStorage
@@ -42,12 +43,36 @@ async function loadComposable(t, entries) {
     delete globalThis.__sessionAxios
     delete globalThis.__sessionStore
     delete globalThis.__sessionRouter
+    delete globalThis.__sessionRequest
   })
 
   const moduleUrl = `data:text/javascript;base64,${Buffer.from(nodeSource).toString('base64')}#${Date.now()}`
   const { useSessionTimeout } = await import(moduleUrl)
   return { session: useSessionTimeout(), storage }
 }
+
+test('logout clears local credentials when server revocation fails', async t => {
+  const { session, storage } = await loadComposable(t, [
+    ['access_token', 'valid.access.token'],
+    ['refresh_token', 'valid.refresh.token'],
+    ['isAuthenticated', 'true'],
+  ])
+  globalThis.__sessionRequest = async () => {
+    throw new Error('network failure')
+  }
+  globalThis.__sessionAxios.defaults.headers.common.Authorization = 'Bearer valid.access.token'
+  const originalError = console.error
+  console.error = () => {}
+  t.after(() => { console.error = originalError })
+
+  const logout = session.performLogout()
+
+  assert.equal(storage.has('access_token'), false)
+  assert.equal(storage.has('refresh_token'), false)
+  assert.equal(storage.has('isAuthenticated'), false)
+  assert.equal(globalThis.__sessionAxios.defaults.headers.common.Authorization, undefined)
+  await logout
+})
 
 test('continuing a warning uses a still-valid access token without a network call', async t => {
   const { session } = await loadComposable(t, [
