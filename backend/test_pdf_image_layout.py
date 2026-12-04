@@ -37,6 +37,99 @@ def _image_path(tmp_path):
     return str(path)
 
 
+def test_pdf_rejects_forged_layout_marker_sources(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        pdf_generator,
+        'get_export_branding_settings',
+        lambda: {'pdf_cover_background': '__none__'},
+    )
+    marker = pdf_generator._encode_pdf_layout_marker({
+        'src': 'http://127.0.0.1:8080/private',
+        'width': 100,
+        'height': 100,
+        'mode': 'float',
+    })
+    image = Mock(side_effect=AssertionError('Untrusted URL reached ReportLab'))
+    monkeypatch.setattr(pdf_generator, 'Image', image)
+    publication = SimpleNamespace(id=1, title='Guide', description='', form_number='1')
+
+    with Flask(__name__).app_context():
+        output = pdf_generator.generate_pdf(publication, [{
+            'id': 1,
+            'title': 'Topic',
+            'content': marker,
+            'children': [],
+        }])
+
+    assert output.getvalue().startswith(b'%PDF')
+    image.assert_not_called()
+
+
+@pytest.mark.parametrize('mode', ['float', 'overlay'])
+def test_pdf_does_not_load_images_from_layout_text(monkeypatch, tmp_path, mode):
+    image_path = _image_path(tmp_path)
+    marker = pdf_generator._encode_pdf_layout_marker({
+        'src': image_path,
+        'width': 120,
+        'height': 80,
+        'mode': mode,
+        'side': 'left',
+        'text': 'Safe text <img src="http://127.0.0.1:8080/private"/>',
+    })
+    monkeypatch.setattr(
+        pdf_generator,
+        'get_export_branding_settings',
+        lambda: {'pdf_cover_background': '__none__'},
+    )
+    unexpected_image_load = Mock(
+        side_effect=AssertionError('Layout text attempted to load an image')
+    )
+    monkeypatch.setattr(
+        'reportlab.platypus.paraparser.ImageReader',
+        unexpected_image_load,
+    )
+    publication = SimpleNamespace(id=1, title='Guide', description='', form_number='1')
+
+    with Flask(__name__).app_context():
+        output = pdf_generator.generate_pdf(publication, [{
+            'id': 1,
+            'title': 'Topic',
+            'content': marker,
+            'children': [],
+        }])
+
+    assert output.getvalue().startswith(b'%PDF')
+    unexpected_image_load.assert_not_called()
+
+
+def test_pdf_treats_publication_metadata_as_text(monkeypatch):
+    monkeypatch.setattr(
+        pdf_generator,
+        'get_export_branding_settings',
+        lambda: {'pdf_cover_background': '__none__'},
+    )
+    payload = '<img src="http://127.0.0.1:8080/private"/>'
+    publication = SimpleNamespace(
+        id=1,
+        title=payload,
+        description=payload,
+        form_number='1',
+    )
+    unexpected_image_load = Mock(
+        side_effect=AssertionError('Publication metadata attempted to load an image')
+    )
+    monkeypatch.setattr(
+        'reportlab.platypus.paraparser.ImageReader',
+        unexpected_image_load,
+    )
+
+    with Flask(__name__).app_context():
+        output = pdf_generator.generate_pdf(publication, [])
+
+    assert output.getvalue().startswith(b'%PDF')
+    unexpected_image_load.assert_not_called()
+
+
 def test_pdf_rejects_untrusted_layout_marker_sources(monkeypatch, tmp_path):
     monkeypatch.setattr(pdf_generator, 'get_export_branding_settings', lambda: {'pdf_cover_background': '__none__'})
     url = 'http://127.0.0.1:8080/private'
@@ -748,6 +841,67 @@ def test_embedded_data_image_is_decoded_and_rendered_in_pdf(tmp_path):
     ])
     assert output_path.exists()
     assert os.path.getsize(output_path) > 0
+
+
+def test_pdf_image_download_rejects_private_url(tmp_path, monkeypatch):
+    connections = []
+    monkeypatch.setattr(
+        pdf_generator,
+        '_new_pinned_connection',
+        lambda *args, **kwargs: connections.append(True),
+    )
+
+    assert pdf_generator._download_image_for_pdf(
+        'http://127.0.0.1/admin',
+        str(tmp_path),
+    ) == ''
+    assert connections == []
+
+
+def test_pdf_image_download_pins_validated_address(monkeypatch):
+    dns_calls = []
+    pinned_addresses = []
+
+    def fake_getaddrinfo(host, port, type):
+        dns_calls.append((host, port, type))
+        address = '93.184.216.34' if len(dns_calls) == 1 else '127.0.0.1'
+        return [(2, 1, 6, '', (address, port))]
+
+    class FakeResponse:
+        status = 200
+
+        @staticmethod
+        def getheaders():
+            return [('content-type', 'image/png')]
+
+        @staticmethod
+        def read(_limit):
+            return b'image'
+
+    class FakeConnection:
+        def __init__(self, _parsed_url, address, timeout):
+            pinned_addresses.append(address)
+
+        @staticmethod
+        def request(*_args, **_kwargs):
+            return None
+
+        @staticmethod
+        def getresponse():
+            return FakeResponse()
+
+        @staticmethod
+        def close():
+            return None
+
+    monkeypatch.setattr(pdf_generator.socket, 'getaddrinfo', fake_getaddrinfo)
+    monkeypatch.setattr(pdf_generator, '_new_pinned_connection', FakeConnection)
+
+    assert pdf_generator._fetch_public_http_url(
+        'https://rebind.example/image.png'
+    ) == (200, {'content-type': 'image/png'}, b'image')
+    assert len(dns_calls) == 1
+    assert pinned_addresses == ['93.184.216.34']
 
 
 def test_imported_remote_image_url_resolves_to_downloaded_file(tmp_path, monkeypatch):

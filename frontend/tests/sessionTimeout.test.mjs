@@ -51,7 +51,30 @@ async function loadComposable(t, entries) {
   return { session: useSessionTimeout(), storage }
 }
 
-test('logout revokes sessions before clearing local credentials', async t => {
+test('logout clears local credentials when server revocation fails', async t => {
+  const { session, storage } = await loadComposable(t, [
+    ['access_token', 'valid.access.token'],
+    ['refresh_token', 'valid.refresh.token'],
+    ['isAuthenticated', 'true'],
+  ])
+  globalThis.__sessionRequest = async () => {
+    throw new Error('network failure')
+  }
+  globalThis.__sessionAxios.defaults.headers.common.Authorization = 'Bearer valid.access.token'
+  const originalError = console.error
+  console.error = () => {}
+  t.after(() => { console.error = originalError })
+
+  const logout = session.performLogout()
+
+  assert.equal(storage.has('access_token'), false)
+  assert.equal(storage.has('refresh_token'), false)
+  assert.equal(storage.has('isAuthenticated'), false)
+  assert.equal(globalThis.__sessionAxios.defaults.headers.common.Authorization, undefined)
+  await logout
+})
+
+test('logout revokes sessions and clears local credentials', async t => {
   const { session, storage } = await loadComposable(t, [
     ['access_token', 'valid.access.token'],
     ['refresh_token', 'valid.refresh.token'],
@@ -63,15 +86,8 @@ test('logout revokes sessions before clearing local credentials', async t => {
   }
   await session.performLogout()
   assert.equal(request[0], '/api/users/logout')
+  assert.equal(storage.has('access_token'), false)
   assert.equal(storage.has('refresh_token'), false)
-})
-
-test('logout reports revocation failure without clearing credentials', async t => {
-  const { session, storage } = await loadComposable(t, [['access_token', 'valid.access.token']])
-  globalThis.__sessionRequest = async () => { throw new Error('network failure') }
-  await session.performLogout()
-  assert.equal(storage.get('access_token'), 'valid.access.token')
-  assert.match(session.extensionError.value, /Unable to sign out securely/)
 })
 
 test('continuing a warning uses a still-valid access token without a network call', async t => {

@@ -66,14 +66,16 @@ function startCountdown(ms) {
 async function performLogout() {
   clearTimers();
   detachActivityListeners();
+  let revocation = Promise.resolve();
   if (localStorage.getItem('access_token') || localStorage.getItem('refresh_token')) {
     try {
-      await apiRequest('/api/users/logout', { method: 'POST' });
+      revocation = Promise.resolve(
+        apiRequest('/api/users/logout', { method: 'POST' })
+      ).catch(error => {
+        console.error('Unable to clear server-side session:', error);
+      });
     } catch (error) {
-      console.error('Unable to revoke sessions:', error);
-      extensionError.value = 'Unable to sign out securely. Please try again.';
-      showWarning.value = true;
-      return;
+      console.error('Unable to clear server-side session:', error);
     }
   }
   showWarning.value = false;
@@ -86,6 +88,8 @@ async function performLogout() {
   localStorage.removeItem('isAuthenticated');
   delete axios.defaults.headers.common['Authorization'];
   router.push('/login');
+
+  await revocation;
 }
 
 /**
@@ -101,7 +105,9 @@ function showWarningThenLogout(gracePeriodMs, expired = false) {
   extensionError.value = '';
   showWarning.value = true;
   startCountdown(gracePeriodMs);
-  expiryTimer = setTimeout(() => performLogout(), gracePeriodMs);
+  expiryTimer = setTimeout(() => {
+    performLogout();
+  }, gracePeriodMs);
 }
 
 /** Schedule the inactivity warning + auto-logout timers from NOW. */
@@ -262,4 +268,3 @@ export function useSessionTimeout() {
     performLogout,
   };
 }
-
