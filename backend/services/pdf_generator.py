@@ -142,7 +142,7 @@ def _preserve_html_block_breaks(text: str) -> str:
 
 
 # ReportLab-safe text sanitization: strip unsupported tags and fix entities
-def _pdf_sanitize_text(s: str) -> str:
+def _pdf_sanitize_text(s: str, *, strip_images: bool = False) -> str:
     if not s:
         return ''
     # Normalize line endings and non-breaking spaces
@@ -155,6 +155,8 @@ def _pdf_sanitize_text(s: str) -> str:
         pass
     # Remove script/style tags entirely
     s = re.sub(r'<\s*(script|style)[^>]*>.*?<\s*/\s*\1\s*>', '', s, flags=re.IGNORECASE|re.DOTALL)
+    if strip_images:
+        s = re.sub(r'<\s*img\b[^>]*>', '', s, flags=re.IGNORECASE | re.DOTALL)
     # Normalize <br> HTML tags to XHTML self-closing form required by ReportLab's XML parser
     s = re.sub(r'<br\s*/?>', '<br/>', s, flags=re.IGNORECASE)
     # Replace unsupported tags with their inner text (expanded list)
@@ -320,6 +322,22 @@ def _decode_pdf_layout_marker(marker):
         return None
 
 
+def _is_safe_pdf_resolved_image(source, temp_dir):
+    if not isinstance(source, str) or not os.path.isabs(source):
+        return False
+    path = os.path.realpath(source)
+    if not os.path.isfile(path):
+        return False
+    if temp_dir:
+        real_temp_dir = os.path.realpath(temp_dir)
+        try:
+            if os.path.commonpath([real_temp_dir, path]) == real_temp_dir:
+                return True
+        except ValueError:
+            return False
+    return _resolve_local_image_path_for_pdf(path) == path
+
+
 def _collect_overlay_paragraphs(paragraphs, start_index):
     overlay_paragraphs = []
     while start_index < len(paragraphs):
@@ -414,10 +432,6 @@ def _resolve_local_image_path_for_pdf(src: str) -> str:
     if not source:
         return ''
 
-    # Absolute local filesystem path
-    if os.path.isabs(source) and os.path.exists(source):
-        return source
-
     # Non-local sources are handled elsewhere
     if source.startswith(('http://', 'https://', 'data:')):
         return ''
@@ -467,12 +481,22 @@ def _resolve_local_image_path_for_pdf(src: str) -> str:
     except Exception:
         pass
 
+    absolute_source = os.path.realpath(source) if os.path.isabs(source) else ''
     for root in candidate_roots:
         if not root:
             continue
-        candidate = os.path.join(root, rel_path)
-        if os.path.exists(candidate):
-            return candidate
+        real_root = os.path.realpath(root)
+        candidates = [os.path.join(real_root, rel_path)]
+        if absolute_source:
+            candidates.insert(0, absolute_source)
+        for candidate in candidates:
+            real_candidate = os.path.realpath(candidate)
+            try:
+                inside_root = os.path.commonpath([real_root, real_candidate]) == real_root
+            except ValueError:
+                inside_root = False
+            if inside_root and os.path.isfile(real_candidate):
+                return real_candidate
 
     return ''
 
@@ -1414,9 +1438,12 @@ def generate_pdf(publication, tree, config_type='default', background_image_path
             enhanced_title_style.textColor = custom_color
             enhanced_subtitle_style.textColor = custom_color
 
-        cover_text = [Paragraph(publication.title, enhanced_title_style)]
+        cover_text = [Paragraph(escape(publication.title), enhanced_title_style)]
         if publication.description:
-            cover_text.append(Paragraph(publication.description, enhanced_subtitle_style))
+            cover_text.append(Paragraph(
+                escape(publication.description),
+                enhanced_subtitle_style,
+            ))
 
         cover_offset = 84
         if branding.get('pdf_cover_text_vertical_alignment') == 'center':
@@ -1580,7 +1607,7 @@ def generate_pdf(publication, tree, config_type='default', background_image_path
                 story.append(AnchorFlowable(f'node_{node["id"]}'))
 
                 # Create proper heading hierarchy based on collection structure
-                heading_text = _pdf_sanitize_text(node['title'])
+                heading_text = _pdf_sanitize_text(node['title'], strip_images=True)
             
                 # Use config-based heading styles
                 current_heading_style = config.create_heading_style(base_styles, level)
@@ -1625,7 +1652,14 @@ def generate_pdf(publication, tree, config_type='default', background_image_path
                             continue
                         if para.startswith('__PDF_LAYOUT_IMG__:'):
                             layout = _decode_pdf_layout_marker(para)
-                            if not layout:
+                            if (
+                                not isinstance(layout, dict)
+                                or not _is_safe_pdf_resolved_image(
+                                    layout.get('src'),
+                                    _pdf_temp_dir,
+                                )
+                            ):
+                                _pdf_warning('PDF skipped unsafe positioned image source')
                                 continue
                             if layout.get('mode') == 'overlay':
                                 following_text, paragraph_index = _collect_overlay_paragraphs(
@@ -1654,7 +1688,10 @@ def generate_pdf(publication, tree, config_type='default', background_image_path
                                     width=width,
                                     height=height,
                                 )
-                                layout_text = _pdf_sanitize_text(layout.get('text', '').strip())
+                                layout_text = _pdf_sanitize_text(
+                                    layout.get('text', '').strip(),
+                                    strip_images=True,
+                                )
                                 if layout_text and layout.get('mode') == 'overlay':
                                     overlay_style = ParagraphStyle(
                                         f'OverlayContent{level}',
@@ -1713,6 +1750,12 @@ def generate_pdf(publication, tree, config_type='default', background_image_path
                             img_src = ''
                             try:
                                 _, img_src, img_w, img_h = para.split(':', 3)
+                                if not _is_safe_pdf_resolved_image(
+                                    img_src,
+                                    _pdf_temp_dir,
+                                ):
+                                    _pdf_warning('PDF skipped unsafe standalone image source')
+                                    continue
                                 width, height = fit_image(int(img_w), int(img_h))
                                 story.append(Image(img_src, width=width, height=height))
                             except Exception as exc:
@@ -1756,7 +1799,12 @@ def generate_pdf(publication, tree, config_type='default', background_image_path
                                                     alignment=TA_LEFT,
                                                 )
                                             table_data.append([
-                                                Paragraph(_pdf_sanitize_text(_format_inline_markdown_for_pdf(str(cell) or '&nbsp;')), cell_style)
+                                                Paragraph(_pdf_sanitize_text(
+                                                    _format_inline_markdown_for_pdf(
+                                                        str(cell) or '&nbsp;'
+                                                    ),
+                                                    strip_images=True,
+                                                ), cell_style)
                                                 for cell in row
                                             ])
 
