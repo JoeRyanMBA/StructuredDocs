@@ -1,9 +1,9 @@
 import secrets
 
 from flask import Blueprint, request, jsonify, current_app
-from flask_jwt_extended import jwt_required
+from flask_jwt_extended import jwt_required, get_jwt_identity
 from datetime import datetime, timedelta
-from ..models import db, ReviewSequence, ReviewSequenceStep, Topic, Stakeholder, Review, ReviewToken
+from ..models import db, ReviewSequence, ReviewSequenceStep, Topic, Stakeholder, Review, ReviewToken, User
 from sqlalchemy import and_, or_
 from sqlalchemy import inspect, text
 from ..extensions import limiter
@@ -12,6 +12,21 @@ from ..utils.email_service import email_service
 from ..utils.review_identity import current_review_stakeholder
 
 sequences_bp = Blueprint('sequences', __name__, url_prefix='/api/sequences')
+
+def _authorize_sequence_change(sequence):
+    stakeholder, error = current_review_stakeholder()
+    if error:
+        return error
+    user = db.session.get(User, get_jwt_identity())
+    if user and user.active and user.role == 'admin':
+        return None
+    if stakeholder:
+        owner = db.session.get(Stakeholder, sequence.created_by) if sequence.created_by else None
+        if owner and owner.id == stakeholder.id:
+            return None
+        if not owner and Review.query.filter_by(sequence_id=sequence.id, requested_by=stakeholder.id).first():
+            return None
+    return jsonify({'error': 'Forbidden'}), 403
 
 
 def _schema_drift_response(error):
@@ -293,6 +308,9 @@ def update_review_sequence(sequence_id):
             return schema_fix
 
         sequence = ReviewSequence.query.get_or_404(sequence_id)
+        error = _authorize_sequence_change(sequence)
+        if error:
+            return error
         data = request.get_json() or {}
 
         reviewers = data.get('reviewers')
@@ -378,6 +396,9 @@ def advance_sequence(sequence_id):
             return schema_fix
 
         sequence = ReviewSequence.query.get_or_404(sequence_id)
+        error = _authorize_sequence_change(sequence)
+        if error:
+            return error
         
         if sequence.status != 'active':
             return jsonify({'error': 'Sequence is not active'}), 400
@@ -482,6 +503,9 @@ def pause_sequence(sequence_id):
     """Pause a review sequence"""
     try:
         sequence = ReviewSequence.query.get_or_404(sequence_id)
+        error = _authorize_sequence_change(sequence)
+        if error:
+            return error
         
         if sequence.status != 'active':
             return jsonify({'error': 'Sequence is not active'}), 400
@@ -506,6 +530,9 @@ def resume_sequence(sequence_id):
     """Resume a paused review sequence"""
     try:
         sequence = ReviewSequence.query.get_or_404(sequence_id)
+        error = _authorize_sequence_change(sequence)
+        if error:
+            return error
         
         if sequence.status != 'paused':
             return jsonify({'error': 'Sequence is not paused'}), 400

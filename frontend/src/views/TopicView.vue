@@ -32,6 +32,7 @@
 import HelpIcon from '@/components/HelpIcon.vue'
 import { apiGet } from '@/api/base'
 import { renderTopicMarkdown } from '@/utils/topicMarkdown'
+import { sanitizeHtml } from '@/utils/sanitize'
 
 export default {
   name: 'TopicView',
@@ -51,7 +52,7 @@ export default {
 
   computed: {
     renderedContent() {
-      return renderTopicMarkdown(this.topic?.content)
+      return sanitizeHtml(renderTopicMarkdown(this.topic?.content))
     }
   },
 

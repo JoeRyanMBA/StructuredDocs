@@ -74,6 +74,22 @@ test('logout clears local credentials when server revocation fails', async t => 
   await logout
 })
 
+test('logout revokes sessions and clears local credentials', async t => {
+  const { session, storage } = await loadComposable(t, [
+    ['access_token', 'valid.access.token'],
+    ['refresh_token', 'valid.refresh.token'],
+  ])
+  let request
+  globalThis.__sessionRequest = async (...args) => {
+    request = args
+    assert.equal(storage.get('access_token'), 'valid.access.token')
+  }
+  await session.performLogout()
+  assert.equal(request[0], '/api/users/logout')
+  assert.equal(storage.has('access_token'), false)
+  assert.equal(storage.has('refresh_token'), false)
+})
+
 test('continuing a warning uses a still-valid access token without a network call', async t => {
   const { session } = await loadComposable(t, [
     ['access_token', jwtExpiringAt(Math.floor(Date.now() / 1000) + 60)],

@@ -66,10 +66,18 @@ function startCountdown(ms) {
 async function performLogout() {
   clearTimers();
   detachActivityListeners();
-  const revocation = Promise.resolve().then(() => (
-    apiRequest('/api/users/logout', { method: 'POST' })
-  ));
-
+  let revocation = Promise.resolve();
+  if (localStorage.getItem('access_token') || localStorage.getItem('refresh_token')) {
+    try {
+      revocation = Promise.resolve(
+        apiRequest('/api/users/logout', { method: 'POST' })
+      ).catch(error => {
+        console.error('Unable to clear server-side session:', error);
+      });
+    } catch (error) {
+      console.error('Unable to clear server-side session:', error);
+    }
+  }
   showWarning.value = false;
   sessionExpired.value = false;
   extensionPending.value = false;
@@ -81,11 +89,7 @@ async function performLogout() {
   delete axios.defaults.headers.common['Authorization'];
   router.push('/login');
 
-  try {
-    await revocation;
-  } catch (error) {
-    console.error('Unable to clear server-side session:', error);
-  }
+  await revocation;
 }
 
 /**
@@ -264,4 +268,3 @@ export function useSessionTimeout() {
     performLogout,
   };
 }
-

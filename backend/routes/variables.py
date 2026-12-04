@@ -2,6 +2,7 @@ from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required
 from ..models import db, Variable, VariableValue, CollectionVariableSelection, build_variable_mapping_for_collection, substitute_variables_in_text, Collection
 from ..utils.settings import get_setting
+from .users import _require_admin
 import json
 
 variables_bp = Blueprint('variables', __name__, url_prefix='/api/variables')
@@ -58,6 +59,9 @@ def list_variables():
 @variables_bp.route('/', methods=['POST'])
 @jwt_required()
 def create_variable():
+    _, error = _require_admin()
+    if error:
+        return error
     data = request.get_json() or {}
     try:
         initial_values = data.get('initial_values', [])
@@ -126,6 +130,9 @@ def create_variable():
 @variables_bp.route('/<int:var_id>', methods=['PUT'])
 @jwt_required()
 def update_variable(var_id):
+    _, error = _require_admin()
+    if error:
+        return error
     variable = Variable.query.get(var_id)
     if not variable:
         return jsonify({'error': 'Variable not found'}), 404
@@ -147,6 +154,9 @@ def update_variable(var_id):
 @variables_bp.route('/<int:var_id>', methods=['DELETE'])
 @jwt_required()
 def delete_variable(var_id):
+    _, error = _require_admin()
+    if error:
+        return error
     variable = Variable.query.get(var_id)
     if not variable:
         return jsonify({'error': 'Variable not found'}), 404
@@ -164,6 +174,9 @@ def delete_variable(var_id):
 @variables_bp.route('/<int:var_id>/values', methods=['POST'])
 @jwt_required()
 def add_variable_value(var_id):
+    _, error = _require_admin()
+    if error:
+        return error
     variable = Variable.query.get(var_id)
     if not variable:
         return jsonify({'error': 'Variable not found'}), 404
@@ -194,6 +207,9 @@ def add_variable_value(var_id):
 @variables_bp.route('/values/<int:value_id>', methods=['PUT'])
 @jwt_required()
 def update_variable_value(value_id):
+    _, error = _require_admin()
+    if error:
+        return error
     vv = VariableValue.query.get(value_id)
     if not vv:
         return jsonify({'error': 'Value not found'}), 404
@@ -220,6 +236,9 @@ def update_variable_value(value_id):
 @variables_bp.route('/values/<int:value_id>', methods=['DELETE'])
 @jwt_required()
 def delete_variable_value(value_id):
+    _, error = _require_admin()
+    if error:
+        return error
     vv = VariableValue.query.get(value_id)
     if not vv:
         return jsonify({'error': 'Value not found'}), 404

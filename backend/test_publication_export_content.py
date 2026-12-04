@@ -6,11 +6,11 @@ from flask import Flask
 from flask_jwt_extended import create_access_token
 
 from backend.extensions import db, jwt
-from backend.models import EntityTag, Publication, PublicationNode, Snippet, Tag, Topic
+from backend.models import EntityTag, Publication, PublicationNode, Snippet, Tag, Topic, User
 from backend.routes import publications
 from backend.routes.publications import _select_publication_content
 from backend.services.kb_generator import _rewrite_internal_topic_links
-from backend.services.kb_generator import generate_mobile_kb_html_inline
+from backend.services.kb_generator import generate_mobile_kb_html, generate_mobile_kb_html_inline
 
 
 def test_empty_snapshot_uses_current_topic_content():
@@ -37,6 +37,31 @@ def test_mobile_kb_escapes_topic_and_publication_titles():
     assert '&lt;script&gt;alert(1)&lt;/script&gt;' in html
     assert '<img src=x onerror=alert(1)>' not in html
     assert '&lt;script&gt;' in html
+
+
+def test_mobile_kb_escapes_child_and_sibling_navigation_titles(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        'backend.services.kb_generator.__file__',
+        str(tmp_path / 'backend' / 'services' / 'kb_generator.py'),
+    )
+    (tmp_path / 'collection_mobile_kb.html').write_text(
+        '<!-- Dynamic content sections will be inserted here -->', encoding='utf-8'
+    )
+    monkeypatch.setattr(
+        'backend.services.kb_generator.get_export_branding_settings',
+        lambda *_args: {'brand_name': 'Example', 'html_logo': '', 'html_primary_color': '#005a9c', 'html_accent_color': '#112E51'},
+    )
+    payload = '<img src=x onerror=alert(1)>'
+    tree = [{
+        'id': 1, 'title': 'Parent', 'content': '', 'children': [
+            {'id': 2, 'title': payload, 'content': '', 'children': []},
+            {'id': 3, 'title': 'Sibling', 'content': '', 'children': []},
+        ],
+    }]
+    with Flask(__name__).app_context():
+        html = generate_mobile_kb_html(SimpleNamespace(id=1, title='Guide'), tree)
+    assert payload not in html
+    assert html.count('&lt;img src=x onerror=alert(1)&gt;') >= 3
 
 
 def test_non_empty_snapshot_remains_authoritative():
@@ -77,6 +102,10 @@ def publication_app(tmp_path):
     app.register_blueprint(publications.public_docs_bp)
     with app.app_context():
         db.create_all()
+        db.session.add_all([
+            User(id=1, name='Admin', email='admin@example.com', role='admin'),
+            User(id=2, name='Author', email='author@example.com', role='author'),
+        ])
         admin, other = Tag(name='Admin'), Tag(name='Other')
         pub = Publication(title='Guide')
         topics = [Topic(title=title, content=title) for title in (
@@ -107,6 +136,19 @@ def publication_app(tmp_path):
         yield app, pub.id, admin.id, other.id
         db.session.remove()
         db.drop_all()
+
+
+def test_snippet_rendering_removes_active_html(publication_app):
+    snippet = Snippet.query.one()
+    snippet.content = 'Safe **bold**\n\n<img src=x onerror=alert(1)><script>alert(2)</script>'
+    db.session.commit()
+    result = publications.resolve_snippets(
+        f'<div class="sd-snippet-ref" data-snippet-id="{snippet.id}"></div>',
+        [], include_all=True,
+    )
+    assert '<strong>bold</strong>' in result
+    assert 'onerror' not in result
+    assert '<script' not in result
 
 
 @pytest.mark.parametrize('endpoint', ['export/mobile-kb', 'preview/mobile-kb', 'export/pdf'])
@@ -222,6 +264,18 @@ def test_enable_and_disable_public_hosting_preserves_slug(publication_app):
     )
     assert cleared.status_code == 200
     assert cleared.json['public_slug'] is None
+
+
+@pytest.mark.parametrize('route', ['public', 'public-hosting'])
+def test_public_hosting_requires_admin(publication_app, route):
+    app, pub_id, _, _ = publication_app
+    response = app.test_client().patch(
+        f'/api/publications/{pub_id}/{route}',
+        json={'is_public': True},
+        headers={'Authorization': f'Bearer {create_access_token(identity="2")}'},
+    )
+    assert response.status_code == 403
+    assert db.session.get(Publication, pub_id).is_public is False
 
 
 def test_public_slug_conflict_returns_409(publication_app):

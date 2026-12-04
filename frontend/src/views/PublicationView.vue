@@ -19,7 +19,7 @@
             <p v-else class="hosting-status">Private — public links are not active.</p>
           </div>
           <label class="hosting-toggle">
-            <input v-model="hostingEnabled" type="checkbox" :disabled="hostingSaving" />
+            <input v-model="hostingEnabled" type="checkbox" :disabled="hostingSaving || !isAdmin" />
             Enable public hosting
           </label>
         </div>
@@ -40,7 +40,7 @@
             placeholder="publication-name"
             autocomplete="off"
             spellcheck="false"
-            :disabled="hostingSaving"
+            :disabled="hostingSaving || !isAdmin"
             @input="normalizeHostingSlugInput"
             @blur="normalizeHostingSlug"
           />
@@ -49,11 +49,12 @@
 
         <div v-if="hostingError" class="hosting-message hosting-error" role="alert">{{ hostingError }}</div>
         <div v-if="hostingSuccess" class="hosting-message hosting-success" role="status">{{ hostingSuccess }}</div>
+        <p v-if="!isAdmin">Only administrators can change public hosting settings.</p>
 
         <button
           type="button"
           class="btn btn-primary"
-          :disabled="hostingSaving"
+          :disabled="hostingSaving || !isAdmin"
           @click="savePublicHosting"
         >
           {{ hostingSaving ? 'Saving…' : 'Save public settings' }}
@@ -143,6 +144,7 @@ import { downloadMobileKnowledgeBase, downloadPublicationPdf, getPublication, pr
 import PublicationNodeView from '@/components/PublicationNodeView.vue'
 import { renderCollectionTopic } from '@/utils/collectionPreview'
 import { sanitizeHtml } from '@/utils/sanitize'
+import { store } from '@/store'
 
 export default {
   name: 'PublicationView',
@@ -172,6 +174,9 @@ export default {
     }
   },
   computed: {
+    isAdmin() {
+      return store.user?.role === 'admin'
+    },
     publicHtmlUrl() {
       return this.canonicalPublicUrl(this.pub?.public_html_url || this.pub?.public_url)
     },

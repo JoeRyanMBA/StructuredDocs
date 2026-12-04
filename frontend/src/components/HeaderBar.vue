@@ -46,7 +46,7 @@
           </router-link>
           <div class="dropdown-divider"></div>
           <button @click="logout" class="dropdown-item">
-            <i class="bi bi-box-arrow-right"></i> Logout
+            <i class="bi bi-box-arrow-right"></i> Log out on all devices
           </button>
         </div>
       </div>
@@ -140,8 +140,13 @@ export default {
       }
     },
     async logout() {
-      // Clear server-side HttpOnly cookies
-      try { await apiRequest('/api/users/logout', { method: 'POST' }); } catch (_) {}
+      try {
+        await apiRequest('/api/users/logout', { method: 'POST' })
+      } catch (error) {
+        console.error('Unable to revoke sessions:', error)
+        window.alert('Unable to sign out securely. Please try again.')
+        return
+      }
       store.setUser(null);
       localStorage.removeItem('isAuthenticated');
       localStorage.removeItem('access_token');

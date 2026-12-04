@@ -52,6 +52,8 @@ def generate_review_token(review_id):
             return error
         if not _can_manage_review(review, _current_user(), stakeholder):
             return jsonify({'error': 'Forbidden'}), 403
+        if review.status not in ('pending', 'in_progress'):
+            return jsonify({'error': 'Review is no longer accepting feedback'}), 409
         
         data = request.get_json() or {}
         
@@ -176,6 +178,15 @@ def submit_review_feedback(token):
             edited_content = str(edited_content)
         if edited_content is not None:
             edited_content = _sanitize_content(edited_content)
+
+        updated = Review.query.filter(
+            Review.id == review_token.review_id,
+            Review.status.in_(('pending', 'in_progress')),
+        ).update({'status': 'completed', 'completed_at': datetime.now()}, synchronize_session=False)
+        if not updated:
+            db.session.rollback()
+            return jsonify({'error': 'Review is no longer accepting feedback'}), 409
+        db.session.expire(review_token, ['review'])
         
         # Create feedback items
         created_items = []

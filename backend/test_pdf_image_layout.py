@@ -130,6 +130,24 @@ def test_pdf_treats_publication_metadata_as_text(monkeypatch):
     unexpected_image_load.assert_not_called()
 
 
+def test_pdf_rejects_untrusted_layout_marker_sources(monkeypatch, tmp_path):
+    monkeypatch.setattr(pdf_generator, 'get_export_branding_settings', lambda: {'pdf_cover_background': '__none__'})
+    url = 'http://127.0.0.1:8080/private'
+    marker = pdf_generator._encode_pdf_layout_marker({
+        'src': url, 'width': 100, 'height': 100, 'mode': 'float',
+    })
+    assert convert_markdown_to_pdf_paragraphs(marker) == [marker]
+    image = Mock(side_effect=AssertionError('Untrusted URL reached ReportLab'))
+    monkeypatch.setattr(pdf_generator, 'Image', image)
+    publication = SimpleNamespace(id=1, title='Guide', description='', form_number='1')
+    with Flask(__name__).app_context():
+        pdf = pdf_generator.generate_pdf(publication, [
+            {'id': 1, 'title': 'Topic', 'content': marker, 'children': []},
+        ])
+    assert pdf.getvalue().startswith(b'%PDF')
+    image.assert_not_called()
+
+
 @pytest.mark.parametrize(
     'link_markup',
     [
@@ -187,6 +205,38 @@ def test_web_links_in_paragraphs_and_bullets_create_pdf_annotations(monkeypatch)
         pdf = pdf_generator.generate_pdf(publication, tree)
 
     assert pdf.getvalue().count(f'/URI ({url})'.encode()) == 2
+
+
+def test_pdf_cover_treats_publication_metadata_as_text(monkeypatch):
+    monkeypatch.setattr(pdf_generator, 'get_export_branding_settings', lambda: {'pdf_cover_background': '__none__'})
+    payload = '<img src="http://127.0.0.1:8123/private"/>'
+    publication = SimpleNamespace(id=1, title=payload, description=payload, form_number='1')
+
+    def reject_image(*args, **kwargs):
+        raise AssertionError('Publication metadata attempted to load an image')
+
+    monkeypatch.setattr('reportlab.platypus.paraparser.ImageReader', reject_image)
+    with Flask(__name__).app_context():
+        output = pdf_generator.generate_pdf(publication, [])
+
+    assert output.getvalue().startswith(b'%PDF')
+
+
+def test_pdf_local_image_resolution_stays_inside_allowed_roots(monkeypatch, tmp_path):
+    root = tmp_path / 'images'
+    root.mkdir()
+    image = root / 'safe.png'
+    image.write_bytes(b'image')
+    secret = tmp_path / 'secret.png'
+    secret.write_bytes(b'secret')
+    (root / 'link.png').symlink_to(secret)
+    monkeypatch.setenv('IMAGE_STORAGE_ROOT', str(root))
+    with Flask(__name__).app_context():
+        assert pdf_generator._resolve_local_image_path_for_pdf('/images/safe.png') == str(image)
+        assert pdf_generator._resolve_local_image_path_for_pdf(str(image)) == str(image)
+        assert pdf_generator._resolve_local_image_path_for_pdf(str(secret)) == ''
+        assert pdf_generator._resolve_local_image_path_for_pdf('/images/../secret.png') == ''
+        assert pdf_generator._resolve_local_image_path_for_pdf('/images/link.png') == ''
 
 
 @pytest.mark.parametrize('content', [

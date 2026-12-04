@@ -236,6 +236,17 @@ def submit_bulk_topic_feedback(token, review_id):
         overall_feedback = data.get('feedback')
         edited_content = data.get('edited_content')
 
+        batch = ReviewBatch.query.filter_by(id=bt.batch_id).with_for_update().one()
+        updated = Review.query.filter(
+            Review.id == review_id,
+            Review.batch_id == bt.batch_id,
+            Review.status.in_(('pending', 'in_progress')),
+        ).update({'status': 'completed', 'completed_at': datetime.now()}, synchronize_session=False)
+        if not updated:
+            db.session.rollback()
+            return jsonify({'error': 'Review is no longer accepting feedback'}), 409
+        db.session.expire(review)
+
         for item in feedback_items_data:
             fb = ReviewFeedback(
                 review_id=review.id,
@@ -265,7 +276,6 @@ def submit_bulk_topic_feedback(token, review_id):
         review.completed_at = datetime.now()
 
         # Update batch status
-        batch = bt.batch
         all_reviews = batch.reviews
         if all(r.status == 'completed' for r in all_reviews):
             batch.status = 'completed'
