@@ -131,6 +131,20 @@ def test_pdf_treats_publication_metadata_as_text(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    'payload',
+    [
+        '<im<span></span>g src="http://127.0.0.1/private.png">',
+        '<IMG src="file:///etc/passwd">',
+        '<script><img src="http://127.0.0.1/private.png"></script>',
+    ],
+)
+def test_pdf_strip_images_does_not_reconstruct_image_markup(payload):
+    sanitized = pdf_generator._pdf_sanitize_text(payload, strip_images=True)
+
+    assert '<img' not in sanitized.lower()
+
+
+@pytest.mark.parametrize(
     'link_markup',
     [
         '<a href="/topics/4/edit">Create a project</a>',

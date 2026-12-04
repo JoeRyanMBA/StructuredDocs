@@ -62,8 +62,15 @@ def login():
                 if not user.active:
                     return jsonify({"msg": "This account has been deactivated"}), 403
                 # Use string identity to avoid 422 "Subject must be a string" issues in some environments
-                access_token = create_access_token(identity=str(user.id))
-                refresh_token = create_refresh_token(identity=str(user.id))
+                token_claims = {'auth_version': user.auth_version}
+                access_token = create_access_token(
+                    identity=str(user.id),
+                    additional_claims=token_claims,
+                )
+                refresh_token = create_refresh_token(
+                    identity=str(user.id),
+                    additional_claims=token_claims,
+                )
                 current_app.logger.debug("✅ Login successful")
                 resp = make_response(jsonify(access_token=access_token, refresh_token=refresh_token, user=user.to_dict()))
                 # Also set HttpOnly cookies so token is not accessible to JS
@@ -107,15 +114,35 @@ def refresh_token():
         user = None
     if not user or not user.active:
         return jsonify({"msg": "Account is deactivated"}), 401
-    new_access = create_access_token(identity=identity)
+    new_access = create_access_token(
+        identity=identity,
+        additional_claims={'auth_version': user.auth_version},
+    )
     resp = make_response(jsonify(access_token=new_access))
     set_access_cookies(resp, new_access)
     return resp, 200
 
 
 @users_bp.route('/logout', methods=['POST'])
+@jwt_required(refresh=True)
 def logout():
-    """Clear JWT HttpOnly cookies on logout."""
+    """Revoke the user's JWTs and clear JWT cookies."""
+    try:
+        user = db.session.get(User, int(get_jwt_identity()))
+    except (TypeError, ValueError):
+        user = None
+
+    if not user:
+        return jsonify({'msg': 'User not found'}), 401
+
+    try:
+        user.auth_version += 1
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Unable to revoke JWTs during logout')
+        return jsonify({'error': 'Unable to log out'}), 500
+
     resp = make_response(jsonify({'message': 'Logged out'}))
     unset_jwt_cookies(resp)
     return resp, 200

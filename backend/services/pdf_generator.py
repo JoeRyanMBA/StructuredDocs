@@ -17,6 +17,7 @@ import socket
 import ipaddress
 from datetime import datetime
 from html import escape, unescape
+from html.parser import HTMLParser
 from pathlib import Path
 from bs4 import BeautifulSoup
 import bleach
@@ -142,9 +143,83 @@ def _preserve_html_block_breaks(text: str) -> str:
 
 
 # ReportLab-safe text sanitization: strip unsupported tags and fix entities
+class _NoImageMarkupParser(HTMLParser):
+    allowed_tags = {
+        'b': 'b',
+        'strong': 'b',
+        'i': 'i',
+        'em': 'i',
+        'u': 'u',
+        'sub': 'sub',
+        'sup': 'sup',
+    }
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.open_tags = []
+        self.ignored_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if self.ignored_depth:
+            if tag in {'script', 'style'}:
+                self.ignored_depth += 1
+            return
+        if tag in {'script', 'style'}:
+            self.ignored_depth = 1
+            return
+        if tag == 'img':
+            return
+        if tag == 'br':
+            self.parts.append('<br/>')
+            return
+        mapped_tag = self.allowed_tags.get(tag)
+        if mapped_tag:
+            self.parts.append(f'<{mapped_tag}>')
+            self.open_tags.append(mapped_tag)
+
+    def handle_startendtag(self, tag, attrs):
+        if tag.lower() == 'br':
+            self.handle_starttag('br', attrs)
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if self.ignored_depth:
+            if tag in {'script', 'style'}:
+                self.ignored_depth -= 1
+            return
+        mapped_tag = self.allowed_tags.get(tag)
+        if not mapped_tag or mapped_tag not in self.open_tags:
+            return
+        while self.open_tags:
+            open_tag = self.open_tags.pop()
+            self.parts.append(f'</{open_tag}>')
+            if open_tag == mapped_tag:
+                break
+
+    def handle_data(self, data):
+        if not self.ignored_depth:
+            self.parts.append(escape(data, quote=False))
+
+    def get_markup(self):
+        while self.open_tags:
+            self.parts.append(f'</{self.open_tags.pop()}>')
+        return ''.join(self.parts)
+
+
+def _pdf_strip_images(s: str) -> str:
+    parser = _NoImageMarkupParser()
+    parser.feed(s)
+    parser.close()
+    return parser.get_markup()
+
+
 def _pdf_sanitize_text(s: str, *, strip_images: bool = False) -> str:
     if not s:
         return ''
+    if strip_images:
+        return _pdf_strip_images(s).strip()
     # Normalize line endings and non-breaking spaces
     s = s.replace('\r\n', '\n').replace('\r', '\n').replace('\u00A0', ' ')
     s = _preserve_html_block_breaks(s)
@@ -155,8 +230,6 @@ def _pdf_sanitize_text(s: str, *, strip_images: bool = False) -> str:
         pass
     # Remove script/style tags entirely
     s = re.sub(r'<\s*(script|style)[^>]*>.*?<\s*/\s*\1\s*>', '', s, flags=re.IGNORECASE|re.DOTALL)
-    if strip_images:
-        s = re.sub(r'<\s*img\b[^>]*>', '', s, flags=re.IGNORECASE | re.DOTALL)
     # Normalize <br> HTML tags to XHTML self-closing form required by ReportLab's XML parser
     s = re.sub(r'<br\s*/?>', '<br/>', s, flags=re.IGNORECASE)
     # Replace unsupported tags with their inner text (expanded list)
@@ -1509,7 +1582,7 @@ def generate_pdf(publication, tree, config_type='default', background_image_path
                 page_counter['value'] += max(1, len(node.get('content', '')) // 2000)
                 page_num = anchor_pages.get(anchor_id, estimated)
             
-                title_text = node['title']
+                title_text = _pdf_sanitize_text(node['title'], strip_images=True)
                 font_size = config.FONT_SIZES['toc'] if level == 0 else max(9, config.FONT_SIZES['toc'] - (level * 0.5))
             
                 if level == 0:

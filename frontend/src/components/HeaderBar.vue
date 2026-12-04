@@ -63,7 +63,7 @@
 
 <script>
 import { store } from '../store';
-import { apiRequest } from '@/api/base'
+import { revokeSession } from '@/api/base'
 
 export default {
   name: 'HeaderBar',
@@ -140,13 +140,17 @@ export default {
       }
     },
     async logout() {
-      // Clear server-side HttpOnly cookies
-      try { await apiRequest('/api/users/logout', { method: 'POST' }); } catch (_) {}
-      store.setUser(null);
-      localStorage.removeItem('isAuthenticated');
-      localStorage.removeItem('access_token');
-      localStorage.removeItem('refresh_token');
-      this.$router.push('/login');
+      try {
+        await revokeSession();
+      } catch (error) {
+        console.error('Unable to clear server-side session:', error);
+      } finally {
+        store.setUser(null);
+        localStorage.removeItem('isAuthenticated');
+        localStorage.removeItem('access_token');
+        localStorage.removeItem('refresh_token');
+        await this.$router.push('/login');
+      }
     }
   }
 }

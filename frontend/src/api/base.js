@@ -148,6 +148,34 @@ async function _doRefreshShared() {
   return refreshInFlight;
 }
 
+export async function revokeSession() {
+  const refreshToken = typeof localStorage !== 'undefined'
+    ? localStorage.getItem('refresh_token')
+    : null;
+  if (!refreshToken) {
+    throw new Error('No refresh token is available to revoke the session.');
+  }
+
+  const response = await fetch(`${API_BASE}/api/users/logout`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Authorization': `Bearer ${refreshToken}`,
+      'Content-Type': 'application/json',
+    },
+  });
+
+  if (!response.ok) {
+    const body = await parseResponseBody(response);
+    throw new Error(
+      body?.error ||
+      body?.msg ||
+      body?.message ||
+      `Logout failed (${response.status})`
+    );
+  }
+}
+
 function clearStoredAuthState() {
   if (typeof localStorage === 'undefined') return;
   localStorage.removeItem('access_token');
