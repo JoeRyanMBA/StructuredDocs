@@ -220,10 +220,11 @@ def test_missing_frontend_asset_does_not_reflect_requested_path(monkeypatch, tmp
     assert '<svg' not in response.get_data(as_text=True)
 
 
-def test_direct_topic_approval_is_rejected(app):
+@pytest.mark.parametrize('status', ['approved', 'published', 'unexpected'])
+def test_direct_topic_approval_is_rejected(app, status):
     client = app.test_client()
     headers = auth(app, 2)
-    created = client.post('/api/topics', json={'title': 'Topic', 'status': 'approved'}, headers=headers)
+    created = client.post('/api/topics', json={'title': 'Topic', 'status': status}, headers=headers)
     assert created.status_code == 403
 
     with app.app_context():
@@ -231,8 +232,8 @@ def test_direct_topic_approval_is_rejected(app):
         db.session.add(topic)
         db.session.commit()
         topic_id = topic.id
-    updated = client.put(f'/api/topics/{topic_id}', json={'status': 'approved'}, headers=headers)
-    assert updated.status_code == 403
+    updated = client.put(f'/api/topics/{topic_id}', json={'status': status}, headers=headers)
+    assert updated.status_code == (400 if status == 'unexpected' else 403)
     assert db.session.get(Topic, topic_id).status == 'draft'
 
 
@@ -252,6 +253,77 @@ def test_editing_approved_topic_invalidates_approval(app):
     assert response.status_code == 200
     assert response.get_json()['status'] == 'draft'
     assert db.session.get(Topic, topic_id).content == '<p>Changed</p>'
+
+
+def test_editing_topic_invalidates_active_review(app):
+    with app.app_context():
+        review = seed_review()
+        token = ReviewToken(
+            token='active-review',
+            review_id=review.id,
+            reviewer_email='reviewer@example.com',
+            expires_at=datetime.now() + timedelta(days=1),
+        )
+        review.topic.status = 'pending_review'
+        db.session.add(token)
+        db.session.commit()
+        topic_id = review.topic_id
+
+    response = app.test_client().put(
+        f'/api/topics/{topic_id}',
+        json={'content': '<p>Changed during review</p>'},
+        headers=auth(app, 2),
+    )
+
+    assert response.status_code == 200
+    with app.app_context():
+        review = db.session.get(Review, 1)
+        assert review.status == 'declined'
+        assert ReviewToken.query.filter_by(token='active-review').one().is_active is False
+        assert db.session.get(Topic, topic_id).status == 'draft'
+
+
+def test_collection_project_move_requires_source_and_destination_management(app):
+    with app.app_context():
+        source = Project(name='Source')
+        destination = Project(name='Destination')
+        manager = Stakeholder(
+            name='Owner', email='owner@example.com', active=True
+        )
+        outsider = Stakeholder(
+            name='Other', email='other@example.com', active=True
+        )
+        db.session.add_all([source, destination, manager, outsider])
+        db.session.flush()
+        collection = Collection(
+            name='Collection', form_number='MOVE-1', project_id=source.id
+        )
+        db.session.add(collection)
+        db.session.add_all([
+            ProjectStakeholder(
+                project_id=source.id,
+                stakeholder_id=manager.id,
+                role='project_manager',
+            ),
+            ProjectStakeholder(
+                project_id=destination.id,
+                stakeholder_id=outsider.id,
+                role='project_manager',
+            ),
+        ])
+        db.session.commit()
+        collection_id, source_id, destination_id = (
+            collection.id, source.id, destination.id
+        )
+
+    response = app.test_client().put(
+        f'/api/collections/{collection_id}',
+        json={'project_id': destination_id},
+        headers=auth(app, 2),
+    )
+
+    assert response.status_code == 403
+    assert db.session.get(Collection, collection_id).project_id == source_id
 
 
 def test_task_delete_is_limited_to_admin_or_creator(app):

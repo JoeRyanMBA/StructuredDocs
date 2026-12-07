@@ -154,8 +154,8 @@ def create_topic():
     data = request.get_json() or {}
     try:
         requested_status = data.get('status', 'draft')
-        if requested_status == 'approved':
-            return jsonify({'error': 'Topics can only be approved through the review workflow'}), 403
+        if requested_status != 'draft':
+            return jsonify({'error': 'New topics must start in draft status'}), 403
         topic = Topic(
             title=(data.get('title') or 'Untitled'),
             content=_sanitize_content(data.get('content')),
@@ -214,13 +214,40 @@ def update_topic(topic_id):
             or new_content != topic.content
             or new_frontmatter != topic.frontmatter
         )
-        if data.get('status') in {'approved', 'published'}:
+        requested_status = data.get('status')
+        if requested_status in {'approved', 'published'}:
             return jsonify({'error': 'Topics can only be approved through the review workflow'}), 403
+        allowed_statuses = {
+            'draft',
+            'pending_review',
+            'revisions_requested',
+            'rejected',
+            'archived',
+        }
+        if requested_status is not None and requested_status not in allowed_statuses:
+            return jsonify({'error': 'Invalid topic status'}), 400
         topic.title = new_title
         topic.content = new_content
         topic.frontmatter = new_frontmatter
         if substantive_change and previous_status in {'approved', 'published'}:
             topic.status = 'draft'
+        elif substantive_change:
+            active_reviews = Review.query.filter(
+                Review.topic_id == topic.id,
+                Review.status.in_(('pending', 'in_progress')),
+            ).all()
+            for active_review in active_reviews:
+                active_review.status = 'declined'
+                for token in active_review.tokens:
+                    token.is_active = False
+                if (
+                    active_review.sequence
+                    and active_review.sequence.status == 'active'
+                ):
+                    active_review.sequence.status = 'paused'
+                    active_review.sequence.paused_at = datetime.utcnow()
+            if active_reviews:
+                topic.status = 'draft'
         elif 'status' in data:
             topic.status = data['status']
         db.session.commit()
