@@ -11,7 +11,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 
-from backend.app import apply_security_headers
+from backend.app import apply_security_headers, create_app
 from backend.extensions import db, jwt, request_rate_limit_key
 from backend.models import (
     Publication, Review, ReviewBatch, ReviewBatchToken, ReviewFeedback,
@@ -21,6 +21,7 @@ from backend.models import (
 from backend.routes.bulk_reviews import bulk_reviews_bp
 from backend.routes.public_images import public_images_bp
 from backend.routes.publications import pubs_bp
+from backend.routes.projects import projects_bp
 from backend.routes.review_tokens import review_tokens_bp
 from backend.routes.reviews import reviews_bp
 from backend.routes.stakeholders import stakeholders_bp
@@ -42,7 +43,7 @@ def app(tmp_path):
     jwt.init_app(flask_app)
     for blueprint in (
         bulk_reviews_bp, public_images_bp, pubs_bp, review_tokens_bp,
-        stakeholders_bp, tasks_bp, topics_bp, reviews_bp,
+        projects_bp, stakeholders_bp, tasks_bp, topics_bp, reviews_bp,
     ):
         flask_app.register_blueprint(blueprint)
     with flask_app.app_context():
@@ -151,6 +152,26 @@ def test_security_headers_disable_referrer_leakage():
     assert response.headers['Referrer-Policy'] == 'no-referrer'
 
 
+def test_missing_frontend_asset_does_not_reflect_requested_path(monkeypatch, tmp_path):
+    monkeypatch.setenv('DATABASE_URL', f'sqlite:///{tmp_path / "assets.sqlite"}')
+    monkeypatch.setenv('SECRET_KEY', 'asset-security-testing-secret')
+    monkeypatch.setenv('JWT_SECRET_KEY', 'asset-security-testing-secret')
+    monkeypatch.setenv('SKIP_BLUEPRINTS', '1')
+    monkeypatch.delenv('ENABLE_BLUEPRINTS', raising=False)
+    monkeypatch.delenv('ENABLE_BLUEPRINTS_FILE', raising=False)
+    frontend_dir = tmp_path / 'frontend'
+    frontend_dir.mkdir()
+    app = create_app()
+    app.config['FRONTEND_FOLDER'] = str(frontend_dir)
+
+    payload = '%3Csvg%20onload=alert(document.cookie)%3E.js'
+    response = app.test_client().get(f'/assets/{payload}')
+
+    assert response.status_code == 404
+    assert response.get_data(as_text=True) == 'Not Found'
+    assert '<svg' not in response.get_data(as_text=True)
+
+
 def test_direct_topic_approval_is_rejected(app):
     client = app.test_client()
     headers = auth(app, 2)
@@ -202,6 +223,105 @@ def test_stakeholder_deactivation_invalidates_review_and_batch_tokens(app):
     assert response.status_code == 200
     assert ReviewToken.query.filter_by(token='review-secret').one().is_active is False
     assert ReviewBatchToken.query.filter_by(token='batch-secret').one().is_active is False
+
+
+def test_stakeholder_patch_deactivation_invalidates_tokens_and_authenticated_access(app):
+    with app.app_context():
+        review = seed_review()
+        batch = ReviewBatch(requester_id=10, reviewer_id=11)
+        reviewer_user = User(
+            id=4, name='Reviewer', email='reviewer@example.com', role='reviewer'
+        )
+        db.session.add_all([batch, reviewer_user])
+        db.session.flush()
+        review_token = ReviewToken(
+            token='patched-review-secret', review_id=review.id,
+            reviewer_email='reviewer@example.com',
+            expires_at=datetime.now() + timedelta(days=1),
+        )
+        batch_token = ReviewBatchToken(
+            token='patched-batch-secret', batch_id=batch.id,
+            reviewer_email='reviewer@example.com',
+            expires_at=datetime.now() + timedelta(days=1),
+        )
+        db.session.add_all([review_token, batch_token])
+        db.session.commit()
+
+    client = app.test_client()
+    response = client.patch(
+        '/api/stakeholders/11',
+        json={'active': False},
+        headers=auth(app, 1),
+    )
+
+    assert response.status_code == 200
+    with app.app_context():
+        assert ReviewToken.query.filter_by(
+            token='patched-review-secret'
+        ).one().is_valid()[0] is False
+        assert ReviewBatchToken.query.filter_by(
+            token='patched-batch-secret'
+        ).one().is_valid()[0] is False
+    assert client.get(
+        '/api/reviews/my-reviews', headers=auth(app, 4)
+    ).status_code == 403
+
+
+def test_project_stakeholder_creation_requires_project_manager_or_admin(app):
+    with app.app_context():
+        project = Project(name='Restricted project')
+        manager = Stakeholder(
+            name='Manager', email='owner@example.com', active=True
+        )
+        db.session.add_all([project, manager])
+        db.session.flush()
+        db.session.add(ProjectStakeholder(
+            project_id=project.id,
+            stakeholder_id=manager.id,
+            role='project_manager',
+        ))
+        db.session.commit()
+        project_id = project.id
+
+    client = app.test_client()
+    denied = client.post(
+        f'/api/projects/{project_id}/stakeholders',
+        json={
+            'name': 'Unauthorized reviewer',
+            'email': 'unauthorized@example.com',
+            'role': 'admin',
+            'can_review': True,
+        },
+        headers=auth(app, 3),
+    )
+    assert denied.status_code == 403
+    with app.app_context():
+        assert Stakeholder.query.filter_by(
+            email='unauthorized@example.com'
+        ).first() is None
+
+    allowed = client.post(
+        f'/api/projects/{project_id}/stakeholders',
+        json={
+            'name': 'Authorized reviewer',
+            'email': 'authorized@example.com',
+            'role': 'reviewer',
+            'can_review': True,
+        },
+        headers=auth(app, 2),
+    )
+    assert allowed.status_code == 201
+    with app.app_context():
+        stakeholder = Stakeholder.query.filter_by(
+            email='authorized@example.com'
+        ).one()
+        association = ProjectStakeholder.query.filter_by(
+            project_id=project_id, stakeholder_id=stakeholder.id
+        ).one()
+        assert stakeholder.role == 'stakeholder'
+        assert stakeholder.can_review is False
+        assert association.role == 'reviewer'
+        assert association.can_review is True
 
 
 def test_review_token_responses_hide_bearer_credentials_and_email_replacement(
