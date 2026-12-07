@@ -182,6 +182,14 @@ def test_convert_markdown_to_html_drops_attribute_injection_from_markdown_image_
     assert 'onerror=' not in html
 
 
+def test_convert_markdown_to_html_does_not_double_escape_image_query_entities():
+    url = 'https://example.com/image.png?signature=a&amp;expires=b'
+    html = convert_markdown_to_html(f'![Figure]({url})')
+
+    assert 'signature=a&amp;expires=b' in html
+    assert 'signature=a&amp;amp;expires=b' not in html
+
+
 @pytest.mark.parametrize(
     'url',
     [
@@ -498,6 +506,36 @@ def test_pdf_rejects_svg_with_external_resource_before_conversion(tmp_path, monk
 
     assert resolved == ''
     assert converted == []
+
+
+@pytest.mark.parametrize(
+    'resource',
+    [
+        'url(#gradient)',
+        "url('#gradient')",
+        'url( #gradient )',
+    ],
+)
+def test_pdf_allows_svg_internal_fragment_resources(
+    tmp_path, monkeypatch, resource
+):
+    svg_path = tmp_path / 'safe.svg'
+    svg_path.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        f'<rect fill="{resource}"/>'
+        '</svg>'
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        'cairosvg',
+        types.SimpleNamespace(
+            svg2png=lambda url, write_to, **kwargs: Path(write_to).write_bytes(b'png')
+        ),
+    )
+
+    resolved = pdf_generator_module._resolve_pdf_renderable_image_path(str(svg_path))
+
+    assert resolved.endswith('.png')
 
 
 def test_pdf_uses_cli_svg_converter_when_cairosvg_is_missing(tmp_path, monkeypatch):
