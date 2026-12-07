@@ -137,7 +137,7 @@ def logout():
         return jsonify({'msg': 'User not found'}), 401
 
     try:
-        user.auth_version += 1
+        user.auth_version = User.auth_version + 1
         db.session.commit()
     except Exception:
         db.session.rollback()
