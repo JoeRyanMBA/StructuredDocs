@@ -350,7 +350,6 @@ def update_task(task_id):
         task.collection_id = data.get('collection_id', task.collection_id)
         task.topic_id = data.get('topic_id', task.topic_id)
         task.assigned_to = data.get('assigned_to', task.assigned_to)
-        task.created_by = data.get('created_by', task.created_by)
 
         if 'tags' in data:
             raw_tags = data.get('tags')
