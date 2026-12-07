@@ -25,7 +25,10 @@ def current_review_stakeholder(create=False):
     if len(matches) > 1:
         return None, (jsonify({'error': 'Multiple stakeholders match your account email. Contact an administrator.'}), 409)
     if matches:
-        return matches[0], None
+        stakeholder = matches[0]
+        if not stakeholder.active:
+            return None, (jsonify({'error': 'Your stakeholder access is inactive.'}), 403)
+        return stakeholder, None
     if not create:
         return None, None
 

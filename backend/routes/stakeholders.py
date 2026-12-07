@@ -27,6 +27,28 @@ def parse_expertise_areas(expertise_data):
     else:
         return []
 
+
+def _deactivate_review_access(stakeholder_id):
+    active_review_tokens = (
+        ReviewToken.query.join(Review, ReviewToken.review_id == Review.id)
+        .filter(
+            Review.reviewer_id == stakeholder_id,
+            ReviewToken.is_active.is_(True),
+        )
+        .all()
+    )
+    active_batch_tokens = (
+        ReviewBatchToken.query.join(ReviewBatch, ReviewBatchToken.batch_id == ReviewBatch.id)
+        .filter(
+            ReviewBatch.reviewer_id == stakeholder_id,
+            ReviewBatchToken.is_active.is_(True),
+        )
+        .all()
+    )
+    for token in active_review_tokens + active_batch_tokens:
+        token.is_active = False
+
+
 @stakeholders_bp.route('/', methods=['GET'])
 @jwt_required()
 def list_stakeholders():
@@ -174,7 +196,10 @@ def update_stakeholder(stakeholder_id):
         stakeholder.department = data.get('department', stakeholder.department)
         stakeholder.phone = data.get('phone', stakeholder.phone)
         stakeholder.bio = data.get('bio', stakeholder.bio)
+        previous_active = stakeholder.active
         stakeholder.active = data.get('active', stakeholder.active)
+        if previous_active and not stakeholder.active:
+            _deactivate_review_access(stakeholder.id)
         
         if 'expertise_areas' in data:
             parsed_expertise = parse_expertise_areas(data['expertise_areas'])
@@ -198,24 +223,7 @@ def delete_stakeholder(stakeholder_id):
     try:
         stakeholder = Stakeholder.query.get_or_404(stakeholder_id)
         stakeholder.active = False
-        active_review_tokens = (
-            ReviewToken.query.join(Review, ReviewToken.review_id == Review.id)
-            .filter(
-                Review.reviewer_id == stakeholder.id,
-                ReviewToken.is_active.is_(True),
-            )
-            .all()
-        )
-        active_batch_tokens = (
-            ReviewBatchToken.query.join(ReviewBatch, ReviewBatchToken.batch_id == ReviewBatch.id)
-            .filter(
-                ReviewBatch.reviewer_id == stakeholder.id,
-                ReviewBatchToken.is_active.is_(True),
-            )
-            .all()
-        )
-        for token in active_review_tokens + active_batch_tokens:
-            token.is_active = False
+        _deactivate_review_access(stakeholder.id)
         db.session.commit()
         return jsonify({"message": "Stakeholder deactivated successfully"})
         

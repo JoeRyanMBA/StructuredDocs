@@ -2881,6 +2881,24 @@ def convert_image_to_base64(image_src):
         current_app.logger.debug(f"Error converting image {image_src} to base64: {str(e)}")
         return image_src
 
+def _safe_markdown_link_url(raw_url):
+    url = unescape(str(raw_url or '').strip())
+    if not url or any(ord(char) < 32 or ord(char) == 127 for char in url):
+        return None
+    if '\\' in url:
+        return None
+
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    if scheme:
+        if scheme not in {'http', 'https'} or not parsed.netloc:
+            return None
+    elif parsed.netloc or url.startswith('//'):
+        return None
+
+    return escape(url, quote=True)
+
+
 def convert_markdown_to_html(markdown_text):
     """Basic markdown to HTML conversion for mobile display"""
     if not markdown_text:
@@ -2944,7 +2962,18 @@ def convert_markdown_to_html(markdown_text):
     )
     
     # Links
-    html = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2" target="_blank">\1</a>', html)
+    def replace_markdown_link(match):
+        label = escape(match.group(1), quote=False)
+        href = _safe_markdown_link_url(match.group(2))
+        if href is None:
+            return label
+        return f'<a href="{href}" target="_blank" rel="noopener noreferrer">{label}</a>'
+
+    html = re.sub(
+        r'(?<!!)\[([^\]]+)\]\(((?:[^()\n]|\([^()\n]*\))*)\)',
+        replace_markdown_link,
+        html,
+    )
     
     # Lists — handle both markdown (- / 1.) and already-HTML content from TinyMCE
     lines = html.split('\n')
@@ -3042,16 +3071,14 @@ def convert_markdown_to_html(markdown_text):
     }
     allowed_attributes = {
         '*': ['class', 'style', 'data-topic-id', 'data-list-level'],
-        'a': ['href', 'title', 'target'],
+        'a': ['href', 'title', 'target', 'rel'],
         'img': ['src', 'alt', 'width', 'height'],
         'td': ['colspan', 'rowspan'],
         'th': ['colspan', 'rowspan', 'scope'],
     }
     def allow_attribute(tag, name, value):
         if tag == 'a' and name == 'href':
-            normalized = re.sub(r'[\s\x00-\x20\x7f-\xa0]+', '', unescape(value)).lower()
-            if normalized.startswith('data:'):
-                return False
+            return _safe_markdown_link_url(value) is not None
         return name in allowed_attributes.get(tag, ()) or name in allowed_attributes['*']
 
     css_sanitizer = CSSSanitizer(allowed_css_properties={
@@ -3063,7 +3090,7 @@ def convert_markdown_to_html(markdown_text):
         rendered,
         tags=allowed_tags,
         attributes=allow_attribute,
-        protocols=['http', 'https', 'mailto', 'data'],
+        protocols=['http', 'https', 'data'],
         strip=True,
         css_sanitizer=css_sanitizer,
     )
