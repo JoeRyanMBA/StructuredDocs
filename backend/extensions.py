@@ -27,17 +27,22 @@ db = SQLAlchemy()
 migrate = Migrate()
 jwt = JWTManager()
 
+
 @jwt.token_in_blocklist_loader
-def _inactive_or_revoked_user(_header, payload):
-	if not current_app.config.get('JWT_ENFORCE_ACTIVE_USER', False):
-		return False
-	from .models import User
-	try:
-		user_id = int(payload.get('sub'))
-	except (TypeError, ValueError):
-		return True
-	user = db.session.get(User, user_id)
-	return not user or not user.active or payload.get('auth_version', 0) != user.auth_version
+def token_is_revoked(_jwt_header, jwt_payload):
+    from backend.models import User
+
+    try:
+        user_id = int(jwt_payload.get('sub'))
+    except (TypeError, ValueError):
+        return True
+
+    user = db.session.get(User, user_id)
+    if not user:
+        return True
+
+    token_version = jwt_payload.get('auth_version', 0)
+    return token_version != user.auth_version
 
 # Choose storage backend for limiter (defaults to Redis if available)
 def _limiter_storage_uri() -> str:

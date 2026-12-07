@@ -13,7 +13,7 @@ import { ref } from 'vue';
 import axios from 'axios';
 import { store } from '@/store';
 import router from '@/router';
-import { API_BASE, apiRequest } from '@/api/base.js';
+import { API_BASE, revokeSession } from '@/api/base.js';
 
 const INACTIVITY_TIMEOUT_MS  = 30 * 60 * 1000; // 30 min idle → show warning
 const WARNING_BEFORE_MS      =  5 * 60 * 1000; // 5 min grace after warning
@@ -66,30 +66,23 @@ function startCountdown(ms) {
 async function performLogout() {
   clearTimers();
   detachActivityListeners();
-  let revocation = Promise.resolve();
-  if (localStorage.getItem('access_token') || localStorage.getItem('refresh_token')) {
-    try {
-      revocation = Promise.resolve(
-        apiRequest('/api/users/logout', { method: 'POST' })
-      ).catch(error => {
-        console.error('Unable to clear server-side session:', error);
-      });
-    } catch (error) {
-      console.error('Unable to clear server-side session:', error);
-    }
-  }
-  showWarning.value = false;
-  sessionExpired.value = false;
-  extensionPending.value = false;
-  extensionError.value = '';
-  store.setUser(null);
-  localStorage.removeItem('access_token');
-  localStorage.removeItem('refresh_token');
-  localStorage.removeItem('isAuthenticated');
-  delete axios.defaults.headers.common['Authorization'];
-  router.push('/login');
 
-  await revocation;
+  try {
+    await revokeSession();
+  } catch (error) {
+    console.error('Unable to clear server-side session:', error);
+  } finally {
+    showWarning.value = false;
+    sessionExpired.value = false;
+    extensionPending.value = false;
+    extensionError.value = '';
+    store.setUser(null);
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+    localStorage.removeItem('isAuthenticated');
+    delete axios.defaults.headers.common['Authorization'];
+    await router.push('/login');
+  }
 }
 
 /**
