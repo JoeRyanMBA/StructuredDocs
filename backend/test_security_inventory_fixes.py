@@ -148,6 +148,53 @@ def test_publication_creator_and_project_manager_can_refresh_nodes(app):
     assert allowed_manager.status_code == 200
 
 
+def test_publication_listing_preserves_unrelated_same_title_records(app):
+    with app.app_context():
+        db.session.add_all([
+            Publication(title='Shared title', created_by=2),
+            Publication(title='Shared title', created_by=3),
+        ])
+        db.session.commit()
+
+    response = app.test_client().get(
+        '/api/publications', headers=auth(app, 1)
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()['total'] == 2
+    assert len(response.get_json()['publications']) == 2
+
+
+def test_publication_listing_deduplicates_versions_of_same_source(app):
+    with app.app_context():
+        collection = Collection(name='Source', form_number='SOURCE-1')
+        db.session.add(collection)
+        db.session.flush()
+        db.session.add_all([
+            Publication(
+                title='Old title',
+                created_by=2,
+                source_collection_id=collection.id,
+                created_at=datetime.now() - timedelta(days=1),
+            ),
+            Publication(
+                title='New title',
+                created_by=2,
+                source_collection_id=collection.id,
+                created_at=datetime.now(),
+            ),
+        ])
+        db.session.commit()
+
+    response = app.test_client().get(
+        '/api/publications', headers=auth(app, 1)
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()['total'] == 1
+    assert response.get_json()['publications'][0]['title'] == 'New title'
+
+
 def test_security_headers_disable_referrer_leakage():
     response = apply_security_headers(Flask(__name__).make_response('ok'))
     assert response.headers['Referrer-Policy'] == 'no-referrer'

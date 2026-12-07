@@ -513,6 +513,18 @@ def _is_self_contained_svg(path: str) -> bool:
         return False
 
     blocked_tags = {'script', 'foreignobject'}
+
+    def has_external_css_url(value):
+        for match in re.finditer(
+            r'url\(\s*(?:["\']([^"\']*)["\']|([^\'")]*))\s*\)',
+            str(value),
+            re.IGNORECASE,
+        ):
+            target = (match.group(1) or match.group(2) or '').strip()
+            if target and not target.startswith('#'):
+                return True
+        return False
+
     for element in root.iter():
         tag = element.tag.rsplit('}', 1)[-1].lower()
         if tag in blocked_tags:
@@ -522,13 +534,11 @@ def _is_self_contained_svg(path: str) -> bool:
             text = str(value).strip()
             if attribute_name in {'href', 'src'} and text and not text.startswith('#'):
                 return False
-            if re.search(r'url\(\s*[\'"]?(?!#)[^)]+\)', text, re.IGNORECASE):
+            if has_external_css_url(text):
                 return False
         if tag == 'style':
             css = element.text or ''
-            if '@import' in css.lower() or re.search(
-                r'url\(\s*[\'"]?(?!#)[^)]+\)', css, re.IGNORECASE
-            ):
+            if '@import' in css.lower() or has_external_css_url(css):
                 return False
     return True
 
@@ -2935,7 +2945,7 @@ def _safe_markdown_link_url(raw_url):
 
 
 def _safe_image_src(raw_url):
-    url = str(raw_url or '').strip()
+    url = unescape(str(raw_url or '')).strip()
     if not url or any(ord(char) < 32 or ord(char) == 127 for char in url):
         return ''
     if any(character in url for character in ('"', "'", '<', '>')):

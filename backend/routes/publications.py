@@ -218,11 +218,17 @@ def list_pubs():
 
     all_pubs = Publication.query.order_by(Publication.created_at.desc()).all()
 
-    # Group by title and keep only the latest version of each
+    # Keep only the latest publication for the same source collection. Records
+    # without a source remain distinct even when their display titles match.
     latest_pubs = {}
     for pub in all_pubs:
-        if pub.title not in latest_pubs:
-            latest_pubs[pub.title] = pub
+        identity = (
+            ('source_collection', pub.source_collection_id)
+            if pub.source_collection_id is not None
+            else ('publication', pub.id)
+        )
+        if identity not in latest_pubs:
+            latest_pubs[identity] = pub
 
     result = sorted(latest_pubs.values(), key=lambda p: p.created_at, reverse=True)
     total = len(result)
