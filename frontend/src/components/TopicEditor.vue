@@ -4,7 +4,12 @@
     <template v-if="readOnly">
       <h2 class="page-heading">{{ title }}</h2>
       <hr />
-      <div v-html="abbreviatedHtml" class="topic-preview-content"></div>
+      <div
+        v-html="abbreviatedHtml"
+        class="topic-preview-content"
+        @error.capture="handlePreviewImageError"
+        @load.capture="handlePreviewImageLoad"
+      ></div>
     </template>
     <template v-else>
       <!-- Topic Editor UI -->
@@ -218,7 +223,12 @@
               </label>
               <span class="preview-audience-hint">Select tags to preview audience-specific content</span>
             </div>
-            <div class="preview-content" v-html="previewHtml"></div>
+            <div
+              class="preview-content"
+              v-html="previewHtml"
+              @error.capture="handlePreviewImageError"
+              @load.capture="handlePreviewImageLoad"
+            ></div>
           </div>
         </div>
 
@@ -863,9 +873,6 @@ export default {
           out += ' title="' + safeTitle + '"'
         }
 
-        // Add error handling for broken images
-        out += ' onerror="this.style.border=\'2px dashed #ff6b6b\'; this.style.padding=\'10px\'; this.alt=\'❌ Image not found: ' + (safeText || safeHref) + '\'; this.title=\'Click the 🖼️ button to upload this image\'"'
-        out += ' onload="this.style.border=\'none\'; this.style.padding=\'0\'"'
         out += '>'
 
         return out
@@ -900,7 +907,7 @@ export default {
         rendered = tmp.innerHTML
       }
 
-      return rendered
+      return sanitizeHtml(rendered)
     },
     pageTitle() {
       return this.topicId ? 'Edit Topic' : 'Create a New Topic'
@@ -1011,6 +1018,22 @@ export default {
     next(false)
   },
   methods: {
+    handlePreviewImageError(event) {
+      const image = event.target
+      if (!(image instanceof HTMLImageElement)) return
+      image.style.border = '2px dashed #ff6b6b'
+      image.style.padding = '10px'
+      if (!image.alt.startsWith('❌ Image not found: ')) {
+        image.alt = `❌ Image not found: ${image.alt || image.getAttribute('src') || ''}`
+      }
+      image.title = 'Click the 🖼️ button to upload this image'
+    },
+    handlePreviewImageLoad(event) {
+      const image = event.target
+      if (!(image instanceof HTMLImageElement)) return
+      image.style.border = 'none'
+      image.style.padding = '0'
+    },
     normalizeSoftWrappedPastedText(input) {
       const lines = (input || '').replace(/\r\n?/g, '\n').split('\n')
       const out = []
@@ -2075,7 +2098,7 @@ export default {
       }
       this.createSnippetForm = {
         title: '',
-        content: selectedText ? marked.parse(selectedText) : ''
+        content: selectedText ? sanitizeHtml(marked.parse(selectedText)) : ''
       }
       this.createSnippetError = ''
       this.showCreateSnippetModal = true

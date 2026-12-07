@@ -165,7 +165,7 @@
               <div class="detail-group">
                 <label>URL:</label>
                 <div class="url-display">
-                  <a :href="selectedLink.url" target="_blank" rel="noopener noreferrer">{{ selectedLink.url }}</a>
+                  <a :href="safeExternalUrl(selectedLink.url) || undefined" target="_blank" rel="noopener noreferrer">{{ selectedLink.url }}</a>
                   <button @click="openUrl(selectedLink)" class="btn-icon" title="Open URL"><i class="bi bi-box-arrow-up-right"></i></button>
                 </div>
               </div>
@@ -324,7 +324,8 @@
 <script>
 import { toast } from '@/composables/useToast'
 import unsavedChangesGuard from '@/mixins/unsavedChangesGuard.js'
-import { apiRequest } from '../api/base.js'
+import { apiRequest } from '@/api/base.js'
+import { sanitizeExternalUrl } from '@/utils/sanitize.js'
 import TagEditor from '@/components/TagEditor.vue'
 
 import HelpIcon from '@/components/HelpIcon.vue'
@@ -533,9 +534,16 @@ export default {
     },
 
     openUrl(link) {
-      if (link.url) {
-        window.open(link.url, '_blank', 'noopener,noreferrer')
+      const safeUrl = this.safeExternalUrl(link?.url)
+      if (!safeUrl) {
+        toast.error('This link does not use a safe web address.')
+        return
       }
+      window.open(safeUrl, '_blank', 'noopener,noreferrer')
+    },
+
+    safeExternalUrl(url) {
+      return sanitizeExternalUrl(url)
     },
 
     formatLinkType(type) {

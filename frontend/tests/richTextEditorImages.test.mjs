@@ -1,21 +1,12 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { compileScript, parse } from '@vue/compiler-sfc'
-import { JSDOM } from 'jsdom'
+import { installBrowserGlobals, loadVueComponent } from './helpers/vueComponent.mjs'
 
-const dom = new JSDOM('<!doctype html><html><body></body></html>')
-globalThis.window = dom.window
-globalThis.document = dom.window.document
-globalThis.Node = dom.window.Node
-globalThis.Element = dom.window.Element
-globalThis.HTMLElement = dom.window.HTMLElement
-
-const source = await readFile(new URL('../src/components/RichTextEditor.vue', import.meta.url), 'utf8')
-const { descriptor } = parse(source)
-const compiledScript = compileScript(descriptor, { id: 'rich-text-editor-image-test' }).content
-const componentUrl = `data:text/javascript;base64,${Buffer.from(compiledScript).toString('base64')}`
-const { default: richTextEditor } = await import(componentUrl)
+installBrowserGlobals()
+const { component: richTextEditor, descriptor } = await loadVueComponent(
+  new URL('../src/components/RichTextEditor.vue', import.meta.url),
+  'rich-text-editor-image-test',
+)
 
 function createEditorHarness() {
   const editor = document.createElement('div')
@@ -53,6 +44,28 @@ test('text insertion replaces the saved rich-text selection and emits updated HT
   assert.equal(instance.insertTextAtSelection('{{customer_name}}'), true)
   assert.equal(editor.textContent, 'Hello {{customer_name}}')
   assert.match(updates.at(-1), /\{\{customer_name\}\}/)
+})
+
+test('external editor HTML is sanitized before it becomes editable', () => {
+  const { editor, instance } = createEditorHarness()
+  instance.setContent(
+    '<p class="safe" style="text-align:center"><strong>Keep me</strong></p>' +
+    '<div class="sd-snippet-ref" data-snippet-id="42" contenteditable="false">Snippet</div>' +
+    '<img src="/safe.png" alt="Safe" onerror="window.__xss = true">' +
+    '<a href="javascript:window.__xss = true">unsafe link</a>' +
+    '<svg onload="window.__xss = true"><script>window.__xss = true</script></svg>'
+  )
+
+  assert.equal(editor.querySelector('strong')?.textContent, 'Keep me')
+  assert.equal(editor.querySelector('p')?.className, 'safe')
+  assert.match(editor.querySelector('p')?.getAttribute('style') || '', /text-align:\s*center/)
+  assert.equal(editor.querySelector('.sd-snippet-ref')?.getAttribute('contenteditable'), 'false')
+  assert.equal(editor.querySelector('.sd-snippet-ref')?.dataset.snippetId, '42')
+  assert.equal(editor.querySelector('img')?.getAttribute('alt'), 'Safe')
+  assert.equal(editor.querySelector('img')?.hasAttribute('onerror'), false)
+  assert.equal(editor.querySelector('a')?.hasAttribute('href'), false)
+  assert.equal(editor.querySelector('svg'), null)
+  assert.equal(window.__xss, undefined)
 })
 
 test('selected images retain size, alignment, and wrapping choices in emitted HTML', () => {
