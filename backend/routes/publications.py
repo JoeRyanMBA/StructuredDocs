@@ -63,11 +63,27 @@ def resolve_snippets(content, selected_tag_ids, include_all=False):
             placeholder.decompose()
             continue
 
-        snippet_id = int(raw_id)
-
-        snippet_tag_ids = {
-            et.tag_id for et in EntityTag.query.filter_by(entity_type='snippet', entity_id=snippet_id).all()
-        }
+        embedded_content = placeholder.get('data-snapshot-content')
+        embedded_tag_ids = placeholder.get('data-snapshot-tag-ids')
+        if embedded_content is not None:
+            try:
+                snippet_html = base64.urlsafe_b64decode(
+                    embedded_content.encode('ascii')
+                ).decode('utf-8')
+                snippet_tag_ids = {
+                    int(tag_id)
+                    for tag_id in (embedded_tag_ids or '').split(',')
+                    if tag_id
+                }
+            except (UnicodeError, ValueError):
+                remove_adjacent_brs(placeholder)
+                placeholder.decompose()
+                continue
+        else:
+            # Unsnapshotted legacy placeholders fail closed until republished.
+            remove_adjacent_brs(placeholder)
+            placeholder.decompose()
+            continue
 
         # Untagged snippets are universal — always include.
         # Tagged snippets only appear when at least one of their tags is selected.
@@ -76,14 +92,37 @@ def resolve_snippets(content, selected_tag_ids, include_all=False):
             placeholder.decompose()
             continue
 
-        snippet = Snippet.query.get(snippet_id)
-        if snippet and snippet.content:
-            snippet_html = _sanitize_content(mistune.html(snippet.content))
-            placeholder.replace_with(BeautifulSoup(snippet_html, 'html.parser'))
-        else:
-            remove_adjacent_brs(placeholder)
-            placeholder.decompose()
+        placeholder.replace_with(BeautifulSoup(snippet_html, 'html.parser'))
 
+    return str(soup)
+
+
+def snapshot_snippets(content):
+    """Embed sanitized snippet content and audience tags into publication HTML."""
+    if not content:
+        return content
+    soup = BeautifulSoup(content, 'html.parser')
+    for placeholder in soup.find_all('div', class_='sd-snippet-ref'):
+        raw_id = placeholder.get('data-snippet-id')
+        if not raw_id or not str(raw_id).isdigit():
+            placeholder.decompose()
+            continue
+        snippet_id = int(raw_id)
+        snippet = db.session.get(Snippet, snippet_id)
+        if not snippet or not snippet.content:
+            placeholder.decompose()
+            continue
+        snippet_html = _sanitize_content(mistune.html(snippet.content))
+        tag_ids = sorted({
+            assignment.tag_id
+            for assignment in EntityTag.query.filter_by(
+                entity_type='snippet', entity_id=snippet_id
+            ).all()
+        })
+        placeholder['data-snapshot-content'] = base64.urlsafe_b64encode(
+            snippet_html.encode('utf-8')
+        ).decode('ascii')
+        placeholder['data-snapshot-tag-ids'] = ','.join(map(str, tag_ids))
     return str(soup)
 
 
@@ -374,7 +413,7 @@ def save_nodes(pub_id):
                 parent_id=parent_id,
                 position=idx,
                 title_snapshot=topic.title,
-                content_snapshot=topic.content
+                content_snapshot=snapshot_snippets(topic.content)
             )
             db.session.add(node)
             db.session.flush()  # assign node.id
