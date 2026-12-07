@@ -78,6 +78,11 @@ def test_pdf_does_not_load_images_from_layout_text(monkeypatch, tmp_path, mode):
     })
     monkeypatch.setattr(
         pdf_generator,
+        'convert_markdown_to_pdf_paragraphs',
+        lambda _text, **_kwargs: [marker],
+    )
+    monkeypatch.setattr(
+        pdf_generator,
         'get_export_branding_settings',
         lambda: {'pdf_cover_background': '__none__'},
     )
