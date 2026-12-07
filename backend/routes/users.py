@@ -114,9 +114,10 @@ def refresh_token():
         user = None
     if not user or not user.active:
         return jsonify({"msg": "Account is deactivated"}), 401
+    from flask_jwt_extended import get_jwt
     new_access = create_access_token(
         identity=identity,
-        additional_claims={'auth_version': user.auth_version},
+        additional_claims={'auth_version': get_jwt().get('auth_version', 0)},
     )
     resp = make_response(jsonify(access_token=new_access))
     set_access_cookies(resp, new_access)
