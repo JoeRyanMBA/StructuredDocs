@@ -532,6 +532,31 @@ def test_sequence_rejects_requester_as_reviewer(review_app):
     assert ReviewSequence.query.count() == 0
 
 
+def test_single_review_rejects_requester_as_reviewer(review_app):
+    db.session.add_all([
+        User(id=1, name='Sender', email='sender@example.com'),
+        Stakeholder(
+            id=10,
+            name='Sender',
+            email='sender@example.com',
+            active=True,
+            can_review=True,
+        ),
+        Topic(id=1, title='Example'),
+    ])
+    db.session.commit()
+
+    response = review_app.test_client().post(
+        '/api/reviews/request',
+        json={'topic_id': 1, 'reviewer_id': 10},
+        headers=auth(1),
+    )
+
+    assert response.status_code == 403
+    assert Review.query.count() == 0
+    assert db.session.get(Topic, 1).status == 'draft'
+
+
 @pytest.mark.parametrize('path,payload', [
     ('/api/reviews/request', {'topic_id': 1, 'reviewer_id': 1, 'requested_by': 1}),
     ('/api/reviews/bulk-request', {'topic_ids': [1, 2], 'reviewer_id': 1, 'requested_by': 1}),
