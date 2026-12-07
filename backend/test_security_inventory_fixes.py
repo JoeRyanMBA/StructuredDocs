@@ -19,6 +19,7 @@ from backend.models import (
     ProjectStakeholder, PublicationNode,
 )
 from backend.routes.bulk_reviews import bulk_reviews_bp
+from backend.routes.collections import collections_bp
 from backend.routes.public_images import public_images_bp
 from backend.routes.publications import pubs_bp
 from backend.routes.projects import projects_bp
@@ -42,7 +43,7 @@ def app(tmp_path):
     db.init_app(flask_app)
     jwt.init_app(flask_app)
     for blueprint in (
-        bulk_reviews_bp, public_images_bp, pubs_bp, review_tokens_bp,
+        bulk_reviews_bp, collections_bp, public_images_bp, pubs_bp, review_tokens_bp,
         projects_bp, stakeholders_bp, tasks_bp, topics_bp, reviews_bp,
     ):
         flask_app.register_blueprint(blueprint)
@@ -147,6 +148,53 @@ def test_publication_creator_and_project_manager_can_refresh_nodes(app):
     assert allowed_manager.status_code == 200
 
 
+def test_publication_listing_preserves_unrelated_same_title_records(app):
+    with app.app_context():
+        db.session.add_all([
+            Publication(title='Shared title', created_by=2),
+            Publication(title='Shared title', created_by=3),
+        ])
+        db.session.commit()
+
+    response = app.test_client().get(
+        '/api/publications', headers=auth(app, 1)
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()['total'] == 2
+    assert len(response.get_json()['publications']) == 2
+
+
+def test_publication_listing_deduplicates_versions_of_same_source(app):
+    with app.app_context():
+        collection = Collection(name='Source', form_number='SOURCE-1')
+        db.session.add(collection)
+        db.session.flush()
+        db.session.add_all([
+            Publication(
+                title='Old title',
+                created_by=2,
+                source_collection_id=collection.id,
+                created_at=datetime.now() - timedelta(days=1),
+            ),
+            Publication(
+                title='New title',
+                created_by=2,
+                source_collection_id=collection.id,
+                created_at=datetime.now(),
+            ),
+        ])
+        db.session.commit()
+
+    response = app.test_client().get(
+        '/api/publications', headers=auth(app, 1)
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()['total'] == 1
+    assert response.get_json()['publications'][0]['title'] == 'New title'
+
+
 def test_security_headers_disable_referrer_leakage():
     response = apply_security_headers(Flask(__name__).make_response('ok'))
     assert response.headers['Referrer-Policy'] == 'no-referrer'
@@ -188,6 +236,24 @@ def test_direct_topic_approval_is_rejected(app):
     assert db.session.get(Topic, topic_id).status == 'draft'
 
 
+def test_editing_approved_topic_invalidates_approval(app):
+    with app.app_context():
+        topic = Topic(title='Approved', content='<p>Original</p>', status='approved')
+        db.session.add(topic)
+        db.session.commit()
+        topic_id = topic.id
+
+    response = app.test_client().put(
+        f'/api/topics/{topic_id}',
+        json={'content': '<p>Changed</p>'},
+        headers=auth(app, 2),
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()['status'] == 'draft'
+    assert db.session.get(Topic, topic_id).content == '<p>Changed</p>'
+
+
 def test_task_delete_is_limited_to_admin_or_creator(app):
     with app.app_context():
         owner_task = Task(title='Owned', created_by='owner@example.com')
@@ -200,6 +266,121 @@ def test_task_delete_is_limited_to_admin_or_creator(app):
     assert client.delete(f'/api/tasks/{unrelated_id}', headers=auth(app, 2)).status_code == 403
     assert client.delete(f'/api/tasks/{owner_id}', headers=auth(app, 2)).status_code == 200
     assert db.session.get(Task, owner_id) is None
+
+
+def test_task_update_cannot_reassign_ownership(app):
+    with app.app_context():
+        task = Task(title='Owned', created_by='other@example.com')
+        db.session.add(task)
+        db.session.commit()
+        task_id = task.id
+
+    client = app.test_client()
+    updated = client.put(
+        f'/api/tasks/{task_id}',
+        json={'created_by': 'owner@example.com', 'title': 'Still owned'},
+        headers=auth(app, 2),
+    )
+    assert updated.status_code == 200
+    with app.app_context():
+        assert db.session.get(Task, task_id).created_by == 'other@example.com'
+    assert client.delete(
+        f'/api/tasks/{task_id}', headers=auth(app, 2)
+    ).status_code == 403
+
+
+def test_collection_publish_does_not_reuse_same_title_publication(app):
+    with app.app_context():
+        collection = Collection(
+            name='Shared title', form_number='SHARED-1', description='New content'
+        )
+        topic = Topic(title='New topic', content='<p>New</p>')
+        existing = Publication(title='Shared title', created_by=3)
+        db.session.add_all([collection, topic, existing])
+        db.session.flush()
+        collection.topics.append(topic)
+        original = PublicationNode(
+            publication=existing,
+            topic=topic,
+            title_snapshot='Original snapshot',
+            content_snapshot='Original content',
+        )
+        db.session.add(original)
+        db.session.commit()
+        collection_id, existing_id = collection.id, existing.id
+
+    response = app.test_client().post(
+        f'/api/collections/{collection_id}/publish',
+        headers=auth(app, 2),
+    )
+
+    assert response.status_code == 201
+    assert response.get_json()['publication_id'] != existing_id
+    with app.app_context():
+        original_publication = db.session.get(Publication, existing_id)
+        assert original_publication.source_collection_id is None
+        assert [node.title_snapshot for node in original_publication.nodes] == [
+            'Original snapshot'
+        ]
+
+
+def test_project_stakeholder_query_failure_hides_database_details(app, monkeypatch):
+    with app.app_context():
+        project = Project(name='Restricted project')
+        manager = Stakeholder(
+            name='Manager', email='owner@example.com', active=True
+        )
+        db.session.add_all([project, manager])
+        db.session.flush()
+        db.session.add(ProjectStakeholder(
+            project_id=project.id,
+            stakeholder_id=manager.id,
+            role='project_manager',
+        ))
+        db.session.commit()
+        project_id = project.id
+
+    from sqlalchemy.orm import Query
+    original_filter_by = Query.filter_by
+
+    def fail_stakeholder_lookup(query, **kwargs):
+        if query.column_descriptions[0].get('entity') is Stakeholder:
+            raise RuntimeError('SELECT secret FROM stakeholders')
+        return original_filter_by(query, **kwargs)
+
+    monkeypatch.setattr(Query, 'filter_by', fail_stakeholder_lookup)
+    response = app.test_client().post(
+        f'/api/projects/{project_id}/stakeholders',
+        json={
+            'name': 'Reviewer',
+            'email': 'reviewer@example.com',
+            'role': 'reviewer',
+        },
+        headers=auth(app, 2),
+    )
+
+    assert response.status_code == 500
+    assert response.get_json() == {'error': 'Failed to query stakeholder'}
+
+
+def test_structured_request_logging_uses_route_template_not_token(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setenv('DATABASE_URL', f'sqlite:///{tmp_path / "logging.sqlite"}')
+    monkeypatch.setenv('SECRET_KEY', 'logging-security-testing-secret')
+    monkeypatch.setenv('JWT_SECRET_KEY', 'logging-security-testing-secret')
+    monkeypatch.setenv('LOG_FORMAT', 'json')
+    monkeypatch.setenv('ENABLE_BLUEPRINTS', 'review_tokens')
+    monkeypatch.delenv('SKIP_BLUEPRINTS', raising=False)
+    monkeypatch.delenv('ENABLE_BLUEPRINTS_FILE', raising=False)
+    flask_app = create_app()
+    secret = 'a' * 64
+
+    flask_app.test_client().get(f'/api/review/{secret}')
+    output = capsys.readouterr().out
+
+    assert secret not in output
+    assert '"path": "/api/review/<token>"' in output
 
 
 def test_stakeholder_deactivation_invalidates_review_and_batch_tokens(app):

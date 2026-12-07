@@ -205,12 +205,23 @@ def update_topic(topic_id):
         return jsonify({'error': 'Topic not found'}), 404
 
     try:
-        topic.title   = data.get('title', topic.title)
-        topic.content = _sanitize_content(data.get('content', topic.content))
-        topic.frontmatter = data.get('frontmatter', topic.frontmatter)
-        if data.get('status') == 'approved' and topic.status != 'approved':
+        previous_status = topic.status
+        new_title = data.get('title', topic.title)
+        new_content = _sanitize_content(data.get('content', topic.content))
+        new_frontmatter = data.get('frontmatter', topic.frontmatter)
+        substantive_change = (
+            new_title != topic.title
+            or new_content != topic.content
+            or new_frontmatter != topic.frontmatter
+        )
+        if data.get('status') in {'approved', 'published'}:
             return jsonify({'error': 'Topics can only be approved through the review workflow'}), 403
-        if 'status' in data:
+        topic.title = new_title
+        topic.content = new_content
+        topic.frontmatter = new_frontmatter
+        if substantive_change and previous_status in {'approved', 'published'}:
+            topic.status = 'draft'
+        elif 'status' in data:
             topic.status = data['status']
         db.session.commit()
         log_audit('update', 'topic', topic_id, details={'title': topic.title, 'status': topic.status})

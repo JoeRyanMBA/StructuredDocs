@@ -688,10 +688,11 @@ def publish_collection(collection_id):
     try:
         collection = Collection.query.get_or_404(collection_id)
         current_app.logger.debug(f"🎯 PUBLISH: Found collection '{collection.name}' with {len(collection.topics)} topics")
-        title_pattern = collection.name
         existing_pub = Publication.query.filter_by(source_collection_id=collection.id).first()
-        if not existing_pub:
-            existing_pub = Publication.query.filter_by(title=title_pattern).first()
+        if existing_pub:
+            from .publications import _can_manage_publication
+            if not _can_manage_publication(existing_pub):
+                return jsonify({'error': 'Forbidden'}), 403
 
         # Determine which variable slugs are actually used in this collection's content
         current_app.logger.debug(f"🎯 PUBLISH: Scanning for variable tokens in collection content")
@@ -942,8 +943,6 @@ def delete_collection(collection_id):
         # collection is archived. At that point, delete the publication too so no
         # orphaned records are left behind.
         existing_pub = Publication.query.filter_by(source_collection_id=collection.id).first()
-        if not existing_pub:
-            existing_pub = Publication.query.filter_by(title=collection.name).first()
         if existing_pub:
             if not collection.archived:
                 return jsonify({'error': 'This collection has a publication. Archive the collection before deleting it.'}), 400
