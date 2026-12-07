@@ -21,7 +21,12 @@ class User(db.Model):
         server_default='author'
     )
     active = db.Column(db.Boolean, nullable=False, default=True, server_default='1')
-    auth_version = db.Column(db.Integer, nullable=False, default=0, server_default='0')
+    auth_version = db.Column(
+        db.Integer,
+        nullable=False,
+        default=0,
+        server_default='0',
+    )
     created_at = db.Column(
         db.DateTime,
         server_default=func.now(),
@@ -43,7 +48,7 @@ class User(db.Model):
         }
 
     if TYPE_CHECKING:
-        def __init__(self, id: int | None = None, name: str = ..., email: str = ..., password_hash: str | None = None, role: str = 'author', active: bool = True, created_at: datetime | None = None, last_seen: datetime | None = None): ...
+        def __init__(self, id: int | None = None, name: str = ..., email: str = ..., password_hash: str | None = None, role: str = 'author', active: bool = True, auth_version: int = 0, created_at: datetime | None = None, last_seen: datetime | None = None): ...
 
 # Pivot table: tracks topic ordering within a collection
 collection_topic_tree = Table(

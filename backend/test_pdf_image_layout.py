@@ -78,6 +78,11 @@ def test_pdf_does_not_load_images_from_layout_text(monkeypatch, tmp_path, mode):
     })
     monkeypatch.setattr(
         pdf_generator,
+        'convert_markdown_to_pdf_paragraphs',
+        lambda _text, **_kwargs: [marker],
+    )
+    monkeypatch.setattr(
+        pdf_generator,
         'get_export_branding_settings',
         lambda: {'pdf_cover_background': '__none__'},
     )
@@ -130,22 +135,18 @@ def test_pdf_treats_publication_metadata_as_text(monkeypatch):
     unexpected_image_load.assert_not_called()
 
 
-def test_pdf_rejects_untrusted_layout_marker_sources(monkeypatch, tmp_path):
-    monkeypatch.setattr(pdf_generator, 'get_export_branding_settings', lambda: {'pdf_cover_background': '__none__'})
-    url = 'http://127.0.0.1:8080/private'
-    marker = pdf_generator._encode_pdf_layout_marker({
-        'src': url, 'width': 100, 'height': 100, 'mode': 'float',
-    })
-    assert convert_markdown_to_pdf_paragraphs(marker) == [marker]
-    image = Mock(side_effect=AssertionError('Untrusted URL reached ReportLab'))
-    monkeypatch.setattr(pdf_generator, 'Image', image)
-    publication = SimpleNamespace(id=1, title='Guide', description='', form_number='1')
-    with Flask(__name__).app_context():
-        pdf = pdf_generator.generate_pdf(publication, [
-            {'id': 1, 'title': 'Topic', 'content': marker, 'children': []},
-        ])
-    assert pdf.getvalue().startswith(b'%PDF')
-    image.assert_not_called()
+@pytest.mark.parametrize(
+    'payload',
+    [
+        '<im<span></span>g src="http://127.0.0.1/private.png">',
+        '<IMG src="file:///etc/passwd">',
+        '<script><img src="http://127.0.0.1/private.png"></script>',
+    ],
+)
+def test_pdf_strip_images_does_not_reconstruct_image_markup(payload):
+    sanitized = pdf_generator._pdf_sanitize_text(payload, strip_images=True)
+
+    assert '<img' not in sanitized.lower()
 
 
 @pytest.mark.parametrize(

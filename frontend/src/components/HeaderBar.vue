@@ -63,7 +63,7 @@
 
 <script>
 import { store } from '../store';
-import { apiRequest } from '@/api/base'
+import { revokeSession } from '@/api/base'
 
 export default {
   name: 'HeaderBar',
@@ -141,17 +141,16 @@ export default {
     },
     async logout() {
       try {
-        await apiRequest('/api/users/logout', { method: 'POST' })
+        await revokeSession();
       } catch (error) {
-        console.error('Unable to revoke sessions:', error)
-        window.alert('Unable to sign out securely. Please try again.')
-        return
+        console.error('Unable to clear server-side session:', error);
+      } finally {
+        store.setUser(null);
+        localStorage.removeItem('isAuthenticated');
+        localStorage.removeItem('access_token');
+        localStorage.removeItem('refresh_token');
+        await this.$router.push('/login');
       }
-      store.setUser(null);
-      localStorage.removeItem('isAuthenticated');
-      localStorage.removeItem('access_token');
-      localStorage.removeItem('refresh_token');
-      this.$router.push('/login');
     }
   }
 }

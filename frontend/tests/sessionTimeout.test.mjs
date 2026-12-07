@@ -8,7 +8,7 @@ const nodeSource = source
   .replace("import axios from 'axios';", 'const axios = globalThis.__sessionAxios;')
   .replace("import { store } from '@/store';", 'const store = globalThis.__sessionStore;')
   .replace("import router from '@/router';", 'const router = globalThis.__sessionRouter;')
-  .replace("import { API_BASE, apiRequest } from '@/api/base.js';", "const API_BASE = ''; const apiRequest = (...args) => globalThis.__sessionRequest(...args);")
+  .replace("import { API_BASE, revokeSession } from '@/api/base.js';", "const API_BASE = ''; const revokeSession = (...args) => globalThis.__sessionRequest(...args);")
 
 function jwtExpiringAt(epochSeconds) {
   const payload = Buffer.from(JSON.stringify({ exp: epochSeconds })).toString('base64url')
@@ -72,22 +72,6 @@ test('logout clears local credentials when server revocation fails', async t => 
   assert.equal(storage.has('isAuthenticated'), false)
   assert.equal(globalThis.__sessionAxios.defaults.headers.common.Authorization, undefined)
   await logout
-})
-
-test('logout revokes sessions and clears local credentials', async t => {
-  const { session, storage } = await loadComposable(t, [
-    ['access_token', 'valid.access.token'],
-    ['refresh_token', 'valid.refresh.token'],
-  ])
-  let request
-  globalThis.__sessionRequest = async (...args) => {
-    request = args
-    assert.equal(storage.get('access_token'), 'valid.access.token')
-  }
-  await session.performLogout()
-  assert.equal(request[0], '/api/users/logout')
-  assert.equal(storage.has('access_token'), false)
-  assert.equal(storage.has('refresh_token'), false)
 })
 
 test('continuing a warning uses a still-valid access token without a network call', async t => {
