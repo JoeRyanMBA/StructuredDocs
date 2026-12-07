@@ -131,7 +131,9 @@ def publication_app(tmp_path):
         db.session.add(snippet)
         db.session.flush()
         db.session.add(EntityTag(entity_type='snippet', entity_id=snippet.id, tag_id=admin.id))
-        nodes[0].content_snapshot = f'<div class="sd-snippet-ref" data-snippet-id="{snippet.id}"></div>'
+        nodes[0].content_snapshot = publications.snapshot_snippets(
+            f'<div class="sd-snippet-ref" data-snippet-id="{snippet.id}"></div>'
+        )
         db.session.commit()
         yield app, pub.id, admin.id, other.id
         db.session.remove()
@@ -143,12 +145,28 @@ def test_snippet_rendering_removes_active_html(publication_app):
     snippet.content = 'Safe **bold**\n\n<img src=x onerror=alert(1)><script>alert(2)</script>'
     db.session.commit()
     result = publications.resolve_snippets(
-        f'<div class="sd-snippet-ref" data-snippet-id="{snippet.id}"></div>',
+        publications.snapshot_snippets(
+            f'<div class="sd-snippet-ref" data-snippet-id="{snippet.id}"></div>'
+        ),
         [], include_all=True,
     )
     assert '<strong>bold</strong>' in result
     assert 'onerror' not in result
     assert '<script' not in result
+
+
+def test_publication_snippet_snapshot_does_not_change_after_source_edit(
+    publication_app
+):
+    snapshot = PublicationNode.query.order_by(PublicationNode.position).first().content_snapshot
+    snippet = Snippet.query.one()
+    snippet.content = 'Changed after publication'
+    db.session.commit()
+
+    result = publications.resolve_snippets(snapshot, [], include_all=True)
+
+    assert 'Snippet text' in result
+    assert 'Changed after publication' not in result
 
 
 @pytest.mark.parametrize('endpoint', ['export/mobile-kb', 'preview/mobile-kb', 'export/pdf'])

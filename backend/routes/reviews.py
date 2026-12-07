@@ -182,7 +182,7 @@ def request_review():
         
         # Check if reviewer exists and can review
         reviewer = Stakeholder.query.get_or_404(data['reviewer_id'])
-        if not reviewer.can_review:
+        if not reviewer.active or not reviewer.can_review:
             return jsonify({'error': 'Selected stakeholder cannot perform reviews'}), 400
             
         requester, error = current_review_stakeholder(create=True)
@@ -190,6 +190,8 @@ def request_review():
             return error
         if requester is None:
             raise RuntimeError('Requester stakeholder was not resolved')
+        if reviewer.id == requester.id:
+            return jsonify({'error': 'The requester cannot review their own topic'}), 403
         
         # Calculate due date (default to 7 days from now if not specified)
         due_date = None

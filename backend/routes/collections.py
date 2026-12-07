@@ -5,12 +5,43 @@ from collections import defaultdict
 import uuid
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from ..models import db, Collection, Topic, collection_topic_tree, Project, Publication, PublicationNode, build_variable_mapping_for_collection, substitute_variables_in_text
+from ..models import db, Collection, Topic, collection_topic_tree, Project, Publication, PublicationNode, ProjectStakeholder, Stakeholder, User, build_variable_mapping_for_collection, substitute_variables_in_text
 from ..services.export_branding import get_export_branding_template_for_collection
 from ..utils.audit import log_audit
 from .users import _require_admin
 
 collections_bp = Blueprint('collections', __name__, url_prefix='/api/collections')
+
+
+def _snapshot_publication_content(content):
+    from .publications import snapshot_snippets
+    return snapshot_snippets(content)
+
+
+def _can_manage_collection_project(project_id):
+    try:
+        user_id = int(get_jwt_identity())
+    except (TypeError, ValueError):
+        return False
+    user = db.session.get(User, user_id)
+    if not user or not user.active:
+        return False
+    if user.role == 'admin':
+        return True
+    if project_id is None or not user.email:
+        return False
+    return (
+        db.session.query(ProjectStakeholder.id)
+        .join(Stakeholder, Stakeholder.id == ProjectStakeholder.stakeholder_id)
+        .filter(
+            ProjectStakeholder.project_id == project_id,
+            ProjectStakeholder.role == 'project_manager',
+            Stakeholder.active.is_(True),
+            db.func.lower(db.func.trim(Stakeholder.email)) == user.email.strip().lower(),
+        )
+        .first()
+        is not None
+    )
 
 
 def _require_non_negative_int(value, field_name):
@@ -660,8 +691,14 @@ def update_collection(collection_id):
         if 'description' in data:
             collection.description = data['description']
         
-        if 'project_id' in data:
-            collection.project_id = data['project_id']
+        if 'project_id' in data and data['project_id'] != collection.project_id:
+            new_project_id = data['project_id']
+            if (
+                not _can_manage_collection_project(collection.project_id)
+                or not _can_manage_collection_project(new_project_id)
+            ):
+                return jsonify({'error': 'Forbidden'}), 403
+            collection.project_id = new_project_id
         
         if 'parent_id' in data:
             collection.parent_id = data['parent_id']
@@ -778,7 +815,7 @@ def publish_collection(collection_id):
                                 parent_id=parent_node_id,
                                 position=idx,
                                 title_snapshot=title_sub,
-                                content_snapshot=content_sub
+                                content_snapshot=_snapshot_publication_content(content_sub)
                             )
                         except Exception as e:
                             current_app.logger.debug(f"🎯 PUBLISH: Snapshot columns not available, creating without snapshots: {e}")
@@ -882,7 +919,7 @@ def publish_collection(collection_id):
                         parent_id=parent_node_id,
                         position=idx,
                         title_snapshot=title_sub,
-                        content_snapshot=content_sub
+                        content_snapshot=_snapshot_publication_content(content_sub)
                     )
                     db.session.add(node)
                     db.session.flush()
