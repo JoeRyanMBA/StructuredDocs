@@ -13,6 +13,32 @@ from ..utils.review_identity import current_review_stakeholder
 
 sequences_bp = Blueprint('sequences', __name__, url_prefix='/api/sequences')
 
+
+def _resolve_sequence_reviewers(reviewer_data, requester_id, additional_self_ids=()):
+    if not isinstance(reviewer_data, list) or not reviewer_data:
+        return None, (jsonify({'error': 'At least one reviewer is required'}), 400)
+
+    forbidden_self_ids = {requester_id, *additional_self_ids}
+    reviewers = []
+    seen = set()
+    for index, data in enumerate(reviewer_data):
+        reviewer_id = data.get('reviewer_id') if isinstance(data, dict) else None
+        reviewer = Stakeholder.query.get(reviewer_id)
+        if not reviewer:
+            return None, (jsonify({'error': f'Reviewer {reviewer_id} not found'}), 404)
+        if not reviewer.active:
+            return None, (jsonify({'error': f'Reviewer {reviewer.id} is inactive'}), 403)
+        if not reviewer.can_review:
+            return None, (jsonify({'error': f'Reviewer {reviewer.id} is not eligible to review'}), 403)
+        if reviewer.id in forbidden_self_ids:
+            return None, (jsonify({'error': 'The requester cannot approve their own review'}), 403)
+        if reviewer.id in seen:
+            return None, (jsonify({'error': 'Each reviewer can appear only once in a sequence'}), 400)
+        seen.add(reviewer.id)
+        reviewers.append((reviewer, data, index))
+    return reviewers, None
+
+
 def _authorize_sequence_change(sequence):
     stakeholder, error = current_review_stakeholder()
     if error:
@@ -159,9 +185,6 @@ def create_review_sequence():
         if not data.get('reviewers') or not isinstance(data['reviewers'], list):
             return jsonify({'error': 'reviewers list is required'}), 400
         
-        if len(data['reviewers']) == 0:
-            return jsonify({'error': 'At least one reviewer is required'}), 400
-        
         # Validate topic exists
         topic = Topic.query.get(data['topic_id'])
         if not topic:
@@ -181,6 +204,11 @@ def create_review_sequence():
             return error
         if requester is None:
             raise RuntimeError('Requester stakeholder was not resolved')
+        resolved_reviewers, error = _resolve_sequence_reviewers(
+            data['reviewers'], requester.id
+        )
+        if error:
+            return error
 
         sequence_name = (data.get('name') or '').strip() or f"Review Sequence for Topic {data['topic_id']}"
 
@@ -200,12 +228,7 @@ def create_review_sequence():
         db.session.flush()  # Get the sequence ID
         
         # Create sequence steps for each reviewer
-        for i, reviewer_data in enumerate(data['reviewers']):
-            # Validate reviewer exists
-            reviewer = Stakeholder.query.get(reviewer_data.get('reviewer_id'))
-            if not reviewer:
-                return jsonify({'error': f'Reviewer {reviewer_data.get("reviewer_id")} not found'}), 404
-            
+        for reviewer, reviewer_data, i in resolved_reviewers:
             step = ReviewSequenceStep(
                 sequence_id=sequence.id,
                 step_order=i,
@@ -314,8 +337,16 @@ def update_review_sequence(sequence_id):
         data = request.get_json() or {}
 
         reviewers = data.get('reviewers')
-        if not isinstance(reviewers, list) or len(reviewers) == 0:
-            return jsonify({'error': 'At least one reviewer is required'}), 400
+        current_stakeholder, identity_error = current_review_stakeholder()
+        if identity_error:
+            return identity_error
+        resolved_reviewers, error = _resolve_sequence_reviewers(
+            reviewers,
+            sequence.created_by,
+            (current_stakeholder.id,) if current_stakeholder else (),
+        )
+        if error:
+            return error
 
         # Do not allow step edits once any review has been assigned.
         existing_steps = ReviewSequenceStep.query.filter_by(sequence_id=sequence.id).all()
@@ -334,11 +365,7 @@ def update_review_sequence(sequence_id):
             db.session.delete(step)
         db.session.flush()
 
-        for i, reviewer_data in enumerate(reviewers):
-            reviewer = Stakeholder.query.get(reviewer_data.get('reviewer_id'))
-            if not reviewer:
-                return jsonify({'error': f'Reviewer {reviewer_data.get("reviewer_id")} not found'}), 404
-
+        for reviewer, reviewer_data, i in resolved_reviewers:
             step = ReviewSequenceStep(
                 sequence_id=sequence.id,
                 step_order=i,

@@ -485,8 +485,9 @@ def add_project_stakeholder(project_id):
             try:
                 stakeholder = Stakeholder.query.filter_by(email=data['email']).first()
             except Exception as query_err:
-                current_app.logger.error(f"Error querying stakeholder by email: {query_err}", exc_info=True)
-                return jsonify({"error": f"Failed to query stakeholder: {str(query_err)}"}), 500
+                current_app.logger.exception("Error querying stakeholder by email")
+                db.session.rollback()
+                return jsonify({"error": "Failed to query stakeholder"}), 500
             
             if not stakeholder:
                 current_app.logger.info(
