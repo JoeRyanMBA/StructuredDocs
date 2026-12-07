@@ -5,6 +5,8 @@ from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask import current_app
 import os
+import hashlib
+from flask import request, has_request_context
 
 try:
 	import sentry_sdk  # type: ignore
@@ -26,6 +28,28 @@ except Exception:  # pragma: no cover
 db = SQLAlchemy()
 migrate = Migrate()
 jwt = JWTManager()
+
+
+def request_rate_limit_key():
+    """Partition a shared NAT by the target credential or token when available."""
+    base = get_remote_address()
+    if not has_request_context():
+        return base
+
+    discriminator = ''
+    view_args = request.view_args or {}
+    token = view_args.get('token')
+    if token:
+        discriminator = str(token)
+    else:
+        data = request.get_json(silent=True)
+        if isinstance(data, dict):
+            discriminator = str(data.get('email') or data.get('username') or '').strip().lower()
+
+    if discriminator:
+        digest = hashlib.sha256(discriminator.encode('utf-8')).hexdigest()[:20]
+        return f'{base}:{digest}'
+    return base
 
 
 @jwt.token_in_blocklist_loader
@@ -56,7 +80,7 @@ def _limiter_storage_uri() -> str:
 
 # Limiter configured later with app context (key_func needs request context)
 limiter: Limiter | None = Limiter(  # type: ignore
-	key_func=get_remote_address,
+	key_func=request_rate_limit_key,
 	default_limits=["200 per day", "50 per hour"],
 	storage_uri=_limiter_storage_uri()
 )

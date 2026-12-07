@@ -173,7 +173,7 @@ def get_postgresql_metrics(db):
 def get_sqlite_metrics(db_path):
     """Get SQLite specific metrics (fallback)"""
     try:
-        print(f"🔍 Checking SQLite database at: {db_path}")
+        print("Checking configured SQLite database")
         
         # Get database file size
         db_size = os.path.getsize(db_path) if os.path.exists(db_path) else 0
@@ -277,7 +277,7 @@ def get_basic_system_metrics():
                         print(f"📊 Disk usage: {disk_used_gb:.2f}GB / {disk_total_gb:.2f}GB ({disk_percent:.1f}%)")
                     break
                 except Exception as e:
-                    print(f"⚠️ Error getting disk stats for {workspace_path}: {e}")
+                    print("Error getting workspace disk stats")
                     continue
 
     # Try to get real memory usage (some hosting environments may restrict access)

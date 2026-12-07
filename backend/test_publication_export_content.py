@@ -13,8 +13,8 @@ from backend.services.kb_generator import _rewrite_internal_topic_links
 from backend.services.kb_generator import generate_mobile_kb_html, generate_mobile_kb_html_inline
 
 
-def test_empty_snapshot_uses_current_topic_content():
-    assert _select_publication_content('', '<img src="current.png">') == '<img src="current.png">'
+def test_empty_snapshot_remains_authoritative():
+    assert _select_publication_content('', '<img src="current.png">') == ''
     assert _select_publication_content(None, 'current topic content') == 'current topic content'
 
 

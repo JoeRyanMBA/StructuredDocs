@@ -6,10 +6,7 @@ const { window } = new JSDOM('')
 globalThis.window = window
 globalThis.document = window.document
 
-const [{ renderTopicMarkdown }, { sanitizeHtml }] = await Promise.all([
-  import('../src/utils/topicMarkdown.js'),
-  import('../src/utils/sanitize.js'),
-])
+const { renderTopicMarkdown } = await import('../src/utils/topicMarkdown.js')
 
 test('renders review content as Markdown with working image elements', () => {
   const markdown = 'Select **Insert Link**. ![](/images/help.png) The link appears.'
@@ -28,12 +25,34 @@ test('renders image attributes without leaving them as visible Markdown text', (
 })
 
 test('sanitizes unsafe HTML from topic content', () => {
-  const html = sanitizeHtml(renderTopicMarkdown(
-    '<img src="/images/help.png" onerror="alert(1)">\n\n[bad](javascript:alert(1))\n\n[good](https://example.com)'
-  ))
+  const html = renderTopicMarkdown(
+    '<img src="/images/help.png" onerror="alert(1)">\n\n' +
+    '[bad](javascript:alert(1))\n\n' +
+    '<script>alert(1)</script>\n\n' +
+    '<iframe src="https://example.com"></iframe>'
+  )
 
   assert.match(html, /<img src="\/images\/help\.png">/)
   assert.doesNotMatch(html, /onerror/)
   assert.doesNotMatch(html, /javascript:/)
-  assert.match(html, /href="https:\/\/example.com"/)
+  assert.doesNotMatch(html, /<script|<iframe/)
+})
+
+test('sanitizes encoded unsafe URLs', () => {
+  const html = renderTopicMarkdown(
+    '<a href="jav&#x61;script:alert(1)">bad</a>\n\n[also bad](jav&#x61;script:alert(1))'
+  )
+
+  assert.doesNotMatch(html, /javascript:|jav&#x61;script:/i)
+})
+
+test('preserves safe links and images', () => {
+  const html = renderTopicMarkdown(
+    '[external](https://example.com/docs) [section](#overview) ' +
+    '![Example](/images/help.png)'
+  )
+
+  assert.match(html, /href="https:\/\/example\.com\/docs"/)
+  assert.match(html, /href="#overview"/)
+  assert.match(html, /<img src="\/images\/help\.png" alt="Example">/)
 })

@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 from ..models import db, Topic, Review, Stakeholder, ReviewBatch, ReviewBatchToken, ReviewFeedback
 from ..utils.email_service import email_service
 from ..utils.review_identity import current_review_stakeholder
+from ..utils.sanitization import clean_plain_text
+from .topics import _sanitize_content
 from ..extensions import limiter
 import secrets
 import logging
@@ -76,7 +78,7 @@ def create_bulk_review():
             reviewer_id=reviewer.id,
             priority=data.get('priority', 'medium'),
             due_date=due_date,
-            message=data.get('message', ''),
+            message=clean_plain_text(data.get('message', '')),
         )
         db.session.add(batch)
         db.session.flush()  # get batch.id before creating children
@@ -136,7 +138,6 @@ def create_bulk_review():
         return jsonify({
             'message': f'Bulk review requested for {len(topic_ids)} topics',
             'batch': batch.to_dict(),
-            'portal_url': f'/bulk-review/{token_str}',
             'email_delivery_unavailable': batch.email_delivery_unavailable,
         }), 201
 
@@ -150,15 +151,87 @@ def create_bulk_review():
 # Reviewer-facing: token-gated portal endpoints (no JWT required)
 # ---------------------------------------------------------------------------
 
-def _resolve_batch_token(token_str):
+def _resolve_batch_token(token_str, allow_exhausted=False):
     """Return (batch_token, error_response) — one of the two is None."""
     bt = ReviewBatchToken.query.filter_by(token=token_str).first()
     if not bt:
         return None, (jsonify({'error': 'Invalid token'}), 404)
-    valid, msg = bt.is_valid()
+    valid, msg = bt.is_valid(allow_exhausted=allow_exhausted)
     if not valid:
         return None, (jsonify({'error': msg}), 403)
     return bt, None
+
+
+def _current_bulk_requester(batch):
+    from .reviews import _current_user, _is_admin
+    requester, error = current_review_stakeholder()
+    if error:
+        return error
+    user = _current_user()
+    if _is_admin(user):
+        return None
+    if requester is None or requester.id != batch.requester_id:
+        return jsonify({'error': 'Forbidden'}), 403
+    return None
+
+
+def _new_batch_token(batch):
+    now = datetime.now()
+    expires_at = max(
+        batch.due_date + timedelta(days=7) if batch.due_date else now + timedelta(days=14),
+        now + timedelta(days=14),
+    )
+    for previous in batch.tokens:
+        if previous.is_active:
+            previous.is_active = False
+    token = ReviewBatchToken(
+        token=secrets.token_urlsafe(32),
+        batch_id=batch.id,
+        reviewer_email=batch.reviewer.email,
+        expires_at=expires_at,
+    )
+    db.session.add(token)
+    db.session.flush()
+    return token
+
+
+@bulk_reviews_bp.route('/api/reviews/batches/<int:batch_id>/resend', methods=['POST'])
+@jwt_required()
+def resend_bulk_review(batch_id):
+    """Resend the existing secure link, rotating it if no usable token remains."""
+    batch = ReviewBatch.query.get_or_404(batch_id)
+    auth_error = _current_bulk_requester(batch)
+    if auth_error:
+        return auth_error
+    if batch.status == 'completed':
+        return jsonify({'error': 'Completed review batches cannot be resent'}), 409
+
+    candidates = ReviewBatchToken.query.filter_by(batch_id=batch.id).order_by(
+        ReviewBatchToken.id.desc()
+    ).all()
+    batch_token = next(
+        (candidate for candidate in candidates if candidate.is_valid()[0]),
+        None,
+    )
+    if batch_token is None:
+        batch_token = _new_batch_token(batch)
+    db.session.commit()
+
+    email_sent = email_service.send_bulk_review_notification(
+        reviewer_email=batch.reviewer.email,
+        reviewer_name=batch.reviewer.name,
+        topic_titles=[review.topic.title for review in batch.reviews],
+        author_message=batch.message,
+        due_date=batch.due_date,
+        priority=batch.priority,
+        batch_token=batch_token.token,
+    )
+    batch.email_delivery_unavailable = not email_sent
+    db.session.commit()
+    return jsonify({
+        'message': 'Review invitation sent' if email_sent else 'Review invitation delivery failed',
+        'email_sent': bool(email_sent),
+    }), 200
 
 
 @bulk_reviews_bp.route('/api/bulk-review/<token>', methods=['GET'])
@@ -169,10 +242,21 @@ def get_bulk_review_portal(token):
         if err:
             return err
 
-        bt.access_count += 1
-        if not bt.accessed_at:
-            bt.accessed_at = datetime.now()
-        bt.last_accessed_at = datetime.now()
+        now = datetime.now()
+        values = {
+            'access_count': ReviewBatchToken.access_count + 1,
+            'last_accessed_at': now,
+        }
+        if bt.accessed_at is None:
+            values['accessed_at'] = now
+        consumed = ReviewBatchToken.query.filter(
+            ReviewBatchToken.id == bt.id,
+            ReviewBatchToken.is_active.is_(True),
+            ReviewBatchToken.access_count < ReviewBatchToken.max_access_count,
+        ).update(values, synchronize_session=False)
+        if not consumed:
+            db.session.rollback()
+            return jsonify({'error': 'Token access limit exceeded'}), 403
         db.session.commit()
 
         batch = bt.batch
@@ -186,11 +270,11 @@ def get_bulk_review_portal(token):
                 'review_id': review.id,
                 'position': review.batch_position,
                 'topic_id': topic.id,
-                'topic_title': topic.title,
-                'topic_content': topic.content or '',
+                'topic_title': clean_plain_text(topic.title),
+                'topic_content': _sanitize_content(topic.content or ''),
                 'review_status': review.status,
                 'recommendation': review.recommendation,
-                'feedback': review.feedback,
+                'feedback': clean_plain_text(review.feedback),
                 'feedback_items': feedback_items,
                 'completed': review.status == 'completed',
             })
@@ -198,10 +282,10 @@ def get_bulk_review_portal(token):
         return jsonify({
             'batch_id': batch.id,
             'reviewer_email': bt.reviewer_email,
-            'reviewer_name': batch.reviewer.name if batch.reviewer else None,
+            'reviewer_name': clean_plain_text(batch.reviewer.name if batch.reviewer else None),
             'priority': batch.priority,
             'due_date': batch.due_date.isoformat() if batch.due_date else None,
-            'message': batch.message,
+            'message': clean_plain_text(batch.message),
             'status': batch.status,
             'total': len(topics_data),
             'completed_count': sum(1 for t in topics_data if t['completed']),
@@ -221,7 +305,7 @@ def get_bulk_review_portal(token):
 def submit_bulk_topic_feedback(token, review_id):
     """Submit feedback for one topic within a bulk review batch."""
     try:
-        bt, err = _resolve_batch_token(token)
+        bt, err = _resolve_batch_token(token, allow_exhausted=True)
         if err:
             return err
 
@@ -235,6 +319,13 @@ def submit_bulk_topic_feedback(token, review_id):
         overall_recommendation = data.get('recommendation')
         overall_feedback = data.get('feedback')
         edited_content = data.get('edited_content')
+        if not isinstance(feedback_items_data, list):
+            return jsonify({'error': 'feedback_items must be a list'}), 400
+        allowed_recommendations = {'approve', 'approve_with_changes', 'reject', 'needs_more_info'}
+        if overall_recommendation not in allowed_recommendations:
+            return jsonify({'error': 'A valid recommendation is required'}), 400
+        if edited_content is not None:
+            edited_content = _sanitize_content(str(edited_content))
 
         batch = ReviewBatch.query.filter_by(id=bt.batch_id).with_for_update().one()
         updated = Review.query.filter(
@@ -248,17 +339,19 @@ def submit_bulk_topic_feedback(token, review_id):
         db.session.expire(review)
 
         for item in feedback_items_data:
+            if not isinstance(item, dict):
+                continue
             fb = ReviewFeedback(
                 review_id=review.id,
                 feedback_type=item.get('feedback_type', 'general_comment'),
-                section_title=item.get('section_title'),
+                section_title=clean_plain_text(item.get('section_title')),
                 page_number=item.get('page_number'),
                 paragraph_number=item.get('paragraph_number'),
-                line_reference=item.get('line_reference'),
-                original_text=item.get('original_text'),
-                suggested_text=item.get('suggested_text'),
-                comment=item.get('comment'),
-                rationale=item.get('rationale'),
+                line_reference=clean_plain_text(item.get('line_reference')),
+                original_text=clean_plain_text(item.get('original_text')),
+                suggested_text=clean_plain_text(item.get('suggested_text')),
+                comment=clean_plain_text(item.get('comment')) or '',
+                rationale=clean_plain_text(item.get('rationale')),
                 priority=item.get('priority', 'medium'),
                 impact=item.get('impact', 'moderate'),
             )
@@ -267,9 +360,9 @@ def submit_bulk_topic_feedback(token, review_id):
         if overall_recommendation:
             review.recommendation = overall_recommendation
         if overall_feedback:
-            review.feedback = overall_feedback
+            review.feedback = clean_plain_text(overall_feedback)
 
-        if edited_content:
+        if edited_content is not None:
             review.edited_content = edited_content  # stored for author to review; never applied automatically
 
         review.status = 'completed'
@@ -282,6 +375,8 @@ def submit_bulk_topic_feedback(token, review_id):
         elif batch.status == 'pending':
             batch.status = 'in_progress'
 
+        if batch.status == 'completed':
+            bt.is_active = False
         db.session.commit()
 
         completed_count = sum(1 for r in all_reviews if r.status == 'completed')
@@ -319,7 +414,7 @@ def get_bulk_review_status(token):
                 {
                     'review_id': r.id,
                     'position': r.batch_position,
-                    'topic_title': r.topic.title if r.topic else None,
+                    'topic_title': clean_plain_text(r.topic.title if r.topic else None),
                     'completed': r.status == 'completed',
                 }
                 for r in reviews

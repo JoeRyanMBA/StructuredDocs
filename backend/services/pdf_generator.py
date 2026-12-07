@@ -14,7 +14,6 @@ import http.client
 import ssl
 from urllib.parse import urljoin, urlsplit
 import socket
-import ipaddress
 from datetime import datetime
 from html import escape, unescape
 from html.parser import HTMLParser
@@ -36,6 +35,7 @@ from reportlab.platypus.frames import Frame
 from reportlab.pdfgen import canvas
 from backend.pdf_config import PDFConfig, CorporateConfig, AcademicConfig, CompactConfig, OrganizationConfig
 from backend.utils.storage import resolve_local_storage_root
+from backend.utils.url_security import resolve_public_http_url
 from backend.utils.image_registry import normalize_stale_temp_image_refs_in_tree
 from .export_branding import (
     DEFAULT_PDF_COVER_LOGO_PLACEMENT,
@@ -1434,7 +1434,7 @@ def generate_pdf(publication, tree, config_type='default', background_image_path
             )
             if default_bg_path and os.path.exists(default_bg_path):
                 background_image_path = default_bg_path
-                current_app.logger.debug(f"DEBUG: Using default background image: {background_image_path}")
+                current_app.logger.debug("Using default PDF background image")
 
     def _make_doc(buf):
         """Create a fresh doc template writing to the given buffer."""
@@ -2038,41 +2038,8 @@ def generate_pdf(publication, tree, config_type='default', background_image_path
     return buffer
 
 def _resolve_public_http_url(url: str):
-    """Parse an HTTP URL and return only public IPs resolved for its hostname."""
-    try:
-        parsed = urlsplit(str(url).strip())
-        if (
-            parsed.scheme.lower() not in ('http', 'https')
-            or not parsed.hostname
-            or parsed.username is not None
-            or parsed.password is not None
-        ):
-            return None, []
-        host = parsed.hostname.lower().rstrip('.')
-        if host in ('localhost', 'localhost.localdomain'):
-            return None, []
-        port = parsed.port or (443 if parsed.scheme.lower() == 'https' else 80)
-        try:
-            addresses = [ipaddress.ip_address(host)]
-        except ValueError:
-            addresses = list(dict.fromkeys(
-                ipaddress.ip_address(item[4][0])
-                for item in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-            ))
-        if not addresses or any(
-            not address.is_global
-            or address.is_private
-            or address.is_loopback
-            or address.is_link_local
-            or address.is_multicast
-            or address.is_reserved
-            or address.is_unspecified
-            for address in addresses
-        ):
-            return None, []
-        return parsed, [str(address) for address in addresses]
-    except (OSError, socket.gaierror, ValueError):
-        return None, []
+    """Compatibility wrapper for the shared outbound URL validator."""
+    return resolve_public_http_url(url, resolver=socket.getaddrinfo)
 
 
 def _new_pinned_connection(parsed_url, address, timeout):
