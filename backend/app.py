@@ -14,6 +14,26 @@ from datetime import datetime, timedelta
 import json
 import uuid
 
+
+def apply_security_headers(resp):
+    """Apply the response headers shared by the application middleware."""
+    resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    resp.headers.setdefault('X-Frame-Options', 'DENY')
+    resp.headers.setdefault('Referrer-Policy', 'no-referrer')
+    resp.headers.setdefault(
+        'Permissions-Policy',
+        os.environ.get('PERMISSIONS_POLICY', 'geolocation=(), microphone=(), camera=()'),
+    )
+    remote_img_src = os.environ.get('STORAGE_PUBLIC_BASE_URL')
+    img_src = "'self' data: blob: https:" + (f" {remote_img_src}" if remote_img_src else '')
+    default_csp = (
+        f"default-src 'self'; img-src {img_src}; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tiny.cloud; "
+        "font-src 'self' data:; connect-src *; frame-ancestors 'none'; object-src 'none'"
+    )
+    resp.headers.setdefault('Content-Security-Policy', os.environ.get('CSP_HEADER', default_csp))
+    return resp
+
 # Add the backend directory to Python path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -157,9 +177,7 @@ def _validate_environment_configuration() -> None:
 
 def create_app(environ=None, start_response=None):
     print("🚀 Creating Flask app...")
-    print(f"Current working directory: {os.getcwd()}")
-    print(f"Files in current directory: {os.listdir('.')[:5]}...")  # Show first 5 files
-    print(f"Python path: {sys.path[:3]}...")  # Show first 3 paths
+    print("Initializing application directories")
     print(f"Environment PORT: {os.environ.get('PORT', 'not set')}")
     print(f"Environment variables: {[k for k in os.environ.keys() if 'PORT' in k or 'HOST' in k or 'DATABASE' in k]}")
 
@@ -172,9 +190,9 @@ def create_app(environ=None, start_response=None):
         essential_files.extend(['frontend/dist/index.html', 'frontend/dist/favicon.ico'])
     for file_path in essential_files:
         if os.path.exists(file_path):
-            print(f"✅ {file_path} exists")
+            print(f"Required startup file present: {os.path.basename(file_path)}")
         else:
-            print(f"❌ {file_path} MISSING!")
+            print(f"Required startup file missing: {os.path.basename(file_path)}")
 
     # EMERGENCY FALLBACK: If critical files missing, create minimal app
     if not all(os.path.exists(f) for f in essential_files):
@@ -237,7 +255,7 @@ console.log('This is a workaround for Docker file copying issues');
 window.Vue = { createApp: () => ({ mount: () => console.log('App mounted (placeholder)') }) };
 """
                         )
-                    print(f"✅ Created placeholder JS at: {index_js_path}")
+                    print("Created placeholder JavaScript asset")
                 except Exception as e:
                     print(f"❌ Failed to create placeholder JS: {e}")
             if not os.path.exists(index_css_path):
@@ -263,7 +281,7 @@ h1 { color: #333; }
 p { color: #666; }
 """
                         )
-                    print(f"✅ Created placeholder CSS at: {index_css_path}")
+                    print("Created placeholder CSS asset")
                 except Exception as e:
                     print(f"❌ Failed to create placeholder CSS: {e}")
         else:
@@ -296,8 +314,7 @@ p { color: #666; }
     app.logger.setLevel(_logging.INFO)
 
     print("📱 Flask instance created")
-    print(f"Instance path: {app.instance_path}")
-    print(f"Root path: {app.root_path}")    # Load configuration
+    print("Application paths initialized")    # Load configuration
     # Load configuration — prefer environment variables; fall back to ephemeral random keys
     # with a loud warning so the operator knows sessions won't survive restarts.
     _secret_key = os.environ.get('SECRET_KEY')
@@ -924,10 +941,10 @@ p { color: #666; }
             try:
                 index_path = os.path.join(app.config['FRONTEND_FOLDER'], 'index.html')
                 if os.path.exists(index_path):
-                    print(f"✅ Serving frontend from: {index_path}")
+                    print("Serving frontend index")
                     return send_from_directory(app.config['FRONTEND_FOLDER'], 'index.html')
                 else:
-                    print(f"❌ Frontend index.html not found at: {index_path}")
+                    print("Frontend index.html not found")
                     return jsonify({
                         'status': 'error',
                         'message': 'Frontend not found',
@@ -1031,14 +1048,12 @@ p { color: #666; }
         @limiter.exempt
         def serve_image(filename):
             try:
-                print(f"\n🖼️ IMAGE REQUEST: {filename}")
-                print(f"   Raw filename param: {repr(filename)}")
+                print("Serving image request")
                 
                 # Primary: built frontend dist images
                 dist_images_dir = os.path.join(app.config['STATIC_FOLDER'], 'images')
                 full_path = os.path.join(dist_images_dir, filename)
-                print(f"🔍 Checking dist: {full_path}")
-                print(f"   Exists: {os.path.exists(full_path)}")
+                print("Checking dist image storage")
                 if os.path.exists(full_path):
                     print(f"   ✅ Found in dist, serving...")
                     return _image_response(send_from_directory(dist_images_dir, filename), filename)
@@ -1046,8 +1061,7 @@ p { color: #666; }
                 # Fallback 1: unbuilt public images (useful when images added post-build)
                 public_images_dir = os.path.join(os.path.dirname(app.root_path), 'frontend', 'public', 'images')
                 full_public_path = os.path.join(public_images_dir, filename)
-                print(f"🔍 Checking public: {full_public_path}")
-                print(f"   Exists: {os.path.exists(full_public_path)}")
+                print("Checking public image storage")
                 if os.path.exists(full_public_path):
                     print(f"   ✅ Found in public, serving...")
                     return _image_response(send_from_directory(public_images_dir, filename), filename)
@@ -1055,8 +1069,7 @@ p { color: #666; }
                 # Fallback 2: backend static images (ingestion backend path)
                 backend_images_dir = os.path.join(app.root_path, 'static', 'images')
                 full_backend_path = os.path.join(backend_images_dir, filename)
-                print(f"🔍 Checking backend: {full_backend_path}")
-                print(f"   Exists: {os.path.exists(full_backend_path)}")
+                print("Checking backend image storage")
                 if os.path.exists(full_backend_path):
                     print(f"   ✅ Found in backend, serving...")
                     return _image_response(send_from_directory(backend_images_dir, filename), filename)
@@ -1072,8 +1085,7 @@ p { color: #666; }
 
                 for root in candidate_roots:
                     candidate_path = os.path.join(root, filename)
-                    print(f"🔍 Checking configured root: {candidate_path}")
-                    print(f"   Exists: {os.path.exists(candidate_path)}")
+                    print("Checking configured image storage")
                     if os.path.exists(candidate_path):
                         print(f"   ✅ Found in configured root, serving...")
                         return _image_response(send_from_directory(root, filename), filename)
@@ -1085,16 +1097,16 @@ p { color: #666; }
                     for root, dirs, files in os.walk(backend_images_dir):
                         level = root.replace(backend_images_dir, '').count(os.sep)
                         indent = ' ' * 2 * level
-                        print(f"{indent}{os.path.basename(root)}/")
+                        print(f"{indent}backend image directory/")
                         if level < 3:  # Limit depth to avoid spam
                             subindent = ' ' * 2 * (level + 1)
                             for file in files[:5]:  # Show first 5 files per dir
                                 print(f"{subindent}{file}")
 
-                print(f"❌ Image not found: {filename}")
+                print("Image not found")
                 return "Image not found", 404
-            except Exception as e:
-                print(f"❌ Error serving image {filename}: {e}")
+            except Exception:
+                print("Error serving image")
                 import traceback
                 traceback.print_exc()
                 return "Image serving error", 500
@@ -1103,7 +1115,7 @@ p { color: #666; }
         @app.route('/assets/<path:filename>')
         @limiter.exempt
         def serve_assets(filename):
-            print(f"🎯 Asset request for: '{filename}'")
+            print("Serving asset request")
             
             try:
                 # Determine the correct MIME type
@@ -1127,7 +1139,7 @@ p { color: #666; }
                     resp = send_from_directory(assets_dir, filename)
                     # Overwrite/ensure correct content type
                     resp.headers['Content-Type'] = mimetype
-                    print(f"✅ Serving asset from {assets_dir} with MIME type: {mimetype}")
+                    print(f"Serving frontend asset with MIME type: {mimetype}")
                     return resp
                 
                 # Fallback: if not in /assets, try the dist root (some files like logos live there)
@@ -1137,19 +1149,19 @@ p { color: #666; }
                 if os.path.exists(full_root_path):
                     resp = send_from_directory(root_dir, root_file)
                     resp.headers['Content-Type'] = mimetype
-                    print(f"🔁 Fallback: served '{root_file}' from dist root with MIME type: {mimetype}")
+                    print(f"Serving fallback frontend asset with MIME type: {mimetype}")
                     return resp
                 
-                print(f"❌ Asset not found in assets or root: {filename}")
+                print("Frontend asset not found")
                 return (f"Not Found: {filename}", 404)
-            except Exception as e:
-                print(f"❌ Error serving asset {filename}: {e}")
-                return f"Error: {str(e)}", 500
+            except Exception:
+                print("Error serving frontend asset")
+                return "Internal Server Error", 500
 
         @app.route('/<path:path>')
         @limiter.exempt
         def serve_frontend(path):
-            print(f"🎯 Frontend request for path: {path}")
+            print("Serving frontend request")
             
             try:
                 if path.startswith('api/'):
@@ -1192,7 +1204,7 @@ p { color: #666; }
                         resp = send_from_directory(root_dir, normalized_path)
                         if mimetype:
                             resp.headers['Content-Type'] = mimetype
-                        print(f"✅ Served static file from dist root: {normalized_path} ({mimetype})")
+                        print(f"Served static file from dist root ({mimetype})")
                         return resp
 
                     # 2) Try assets directory
@@ -1201,17 +1213,17 @@ p { color: #666; }
                         resp = send_from_directory(assets_dir, normalized_path)
                         if mimetype:
                             resp.headers['Content-Type'] = mimetype
-                        print(f"✅ Served static file from assets: {normalized_path} ({mimetype})")
+                        print(f"Served static file from assets ({mimetype})")
                         return resp
 
                     # 3) If a static extension was requested but not found, return 404
-                    print(f"❌ Static file not found: {path}")
+                    print("Static frontend file not found")
                     return "Not Found", 404
                 
                 # If not a static file, serve index.html for SPA routing
                 index_path = os.path.join(app.config['FRONTEND_FOLDER'], 'index.html')
                 if os.path.exists(index_path):
-                    print(f"✅ Serving index.html for SPA route: {path}")
+                    print("Serving index.html for SPA route")
                     resp = send_from_directory(app.config['FRONTEND_FOLDER'], 'index.html')
                     # Stale cached index.html references hashed assets that no longer exist after a deploy
                     resp.headers['Cache-Control'] = 'no-cache'
@@ -1219,24 +1231,16 @@ p { color: #666; }
                 else:
                     print(f"❌ index.html not found")
                     return "Frontend not found", 404
-            except Exception as e:
-                print(f"❌ Error serving frontend path {path}: {e}")
-                return f"Error: {str(e)}", 500
+            except Exception:
+                print("Error serving frontend request")
+                return "Internal Server Error", 500
 
     # Security headers middleware (toggle via ENABLE_SECURITY_HEADERS=0 to disable)
     if os.environ.get('ENABLE_SECURITY_HEADERS', '1') == '1':
         @app.after_request
         def _security_headers(resp):  # type: ignore
             try:
-                resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
-                resp.headers.setdefault('X-Frame-Options', 'DENY')
-                resp.headers.setdefault('Referrer-Policy', 'no-referrer-when-downgrade')
-                resp.headers.setdefault('Permissions-Policy', os.environ.get('PERMISSIONS_POLICY', 'geolocation=(), microphone=(), camera=()'))
-                # Build CSP with optional remote image host support.
-                remote_img_src = os.environ.get('STORAGE_PUBLIC_BASE_URL')
-                img_src = "'self' data: blob: https:" + (f" {remote_img_src}" if remote_img_src else '')
-                default_csp = f"default-src 'self'; img-src {img_src}; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tiny.cloud; font-src 'self' data:; connect-src *; frame-ancestors 'none'; object-src 'none'"
-                resp.headers.setdefault('Content-Security-Policy', os.environ.get('CSP_HEADER', default_csp))
+                return apply_security_headers(resp)
             except Exception as e:
                 print(f"⚠️  Security headers error: {e}")
             return resp
