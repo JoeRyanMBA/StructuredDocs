@@ -198,6 +198,24 @@ def delete_stakeholder(stakeholder_id):
     try:
         stakeholder = Stakeholder.query.get_or_404(stakeholder_id)
         stakeholder.active = False
+        active_review_tokens = (
+            ReviewToken.query.join(Review, ReviewToken.review_id == Review.id)
+            .filter(
+                Review.reviewer_id == stakeholder.id,
+                ReviewToken.is_active.is_(True),
+            )
+            .all()
+        )
+        active_batch_tokens = (
+            ReviewBatchToken.query.join(ReviewBatch, ReviewBatchToken.batch_id == ReviewBatch.id)
+            .filter(
+                ReviewBatch.reviewer_id == stakeholder.id,
+                ReviewBatchToken.is_active.is_(True),
+            )
+            .all()
+        )
+        for token in active_review_tokens + active_batch_tokens:
+            token.is_active = False
         db.session.commit()
         return jsonify({"message": "Stakeholder deactivated successfully"})
         

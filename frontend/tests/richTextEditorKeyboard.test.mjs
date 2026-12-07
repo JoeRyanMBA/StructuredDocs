@@ -1,27 +1,16 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { compileScript, parse } from '@vue/compiler-sfc'
-import { JSDOM } from 'jsdom'
+import { installBrowserGlobals, loadVueComponent } from './helpers/vueComponent.mjs'
 
-const dom = new JSDOM('<!doctype html><html><body></body></html>')
-globalThis.window = dom.window
-globalThis.document = dom.window.document
-globalThis.Node = dom.window.Node
-globalThis.Element = dom.window.Element
-globalThis.HTMLElement = dom.window.HTMLElement
-globalThis.HTMLTableCellElement = dom.window.HTMLTableCellElement
-globalThis.HTMLLIElement = dom.window.HTMLLIElement
-globalThis.DOMParser = dom.window.DOMParser
+installBrowserGlobals()
 
 const { htmlToMarkdown } = await import('../src/utils/htmlToMarkdown.js')
 const { marked } = await import('marked')
 
-const source = await readFile(new URL('../src/components/RichTextEditor.vue', import.meta.url), 'utf8')
-const { descriptor } = parse(source)
-const compiledScript = compileScript(descriptor, { id: 'rich-text-editor-keyboard-test' }).content
-const componentUrl = `data:text/javascript;base64,${Buffer.from(compiledScript).toString('base64')}`
-const { default: richTextEditor } = await import(componentUrl)
+const { component: richTextEditor, source } = await loadVueComponent(
+  new URL('../src/components/RichTextEditor.vue', import.meta.url),
+  'rich-text-editor-keyboard-test',
+)
 
 function createEditorHarness() {
   const editor = document.createElement('div')

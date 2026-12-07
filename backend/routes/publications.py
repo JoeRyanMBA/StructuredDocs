@@ -1,6 +1,9 @@
 from flask import Blueprint, Flask, request, jsonify, render_template_string, make_response, current_app
-from flask_jwt_extended import jwt_required
-from ..models import db, Publication, PublicationNode, Topic, Snippet, EntityTag
+from flask_jwt_extended import jwt_required, get_jwt_identity
+from ..models import (
+    db, Publication, PublicationNode, Topic, Snippet, EntityTag, User, Collection,
+    ProjectStakeholder, Stakeholder,
+)
 from datetime import datetime
 import re
 import os
@@ -85,8 +88,12 @@ def resolve_snippets(content, selected_tag_ids, include_all=False):
 
 
 def _select_publication_content(content_snapshot, topic_content):
-    """Use a non-empty snapshot, falling back to the latest topic content."""
-    return content_snapshot or topic_content or ''
+    """A snapshot, including an intentionally empty one, is authoritative."""
+    return content_snapshot if content_snapshot is not None else (topic_content or '')
+
+
+def _select_publication_title(title_snapshot, topic_title):
+    return title_snapshot if title_snapshot is not None else (topic_title or 'Untitled')
 
 
 def _export_tree(pub, tag_ids, serialize_node, include_all_topics=False):
@@ -115,7 +122,9 @@ def _export_tree(pub, tag_ids, serialize_node, include_all_topics=False):
 
 
 def _serialize_mobile_node(node, children, tag_ids, include_all=False):
-    title = node.title_snapshot or (node.topic.title if node.topic else 'Untitled')
+    title = _select_publication_title(
+        node.title_snapshot, node.topic.title if node.topic else 'Untitled'
+    )
     content = _select_publication_content(
         node.content_snapshot, node.topic.content if node.topic else ''
     )
@@ -171,6 +180,35 @@ def _public_export_tree(pub):
         include_all_topics=include_all,
     )
 
+
+def _can_manage_publication(pub):
+    try:
+        user_id = int(get_jwt_identity())
+    except (TypeError, ValueError):
+        return False
+    user = db.session.get(User, user_id)
+    if not user or not user.active:
+        return False
+    if user.role == 'admin' or pub.created_by == user.id:
+        return True
+    if not pub.source_collection_id or not user.email:
+        return False
+    collection = db.session.get(Collection, pub.source_collection_id)
+    if not collection or not collection.project_id:
+        return False
+    return (
+        db.session.query(ProjectStakeholder.id)
+        .join(Stakeholder, Stakeholder.id == ProjectStakeholder.stakeholder_id)
+        .filter(
+            ProjectStakeholder.project_id == collection.project_id,
+            ProjectStakeholder.role == 'project_manager',
+            Stakeholder.active.is_(True),
+            db.func.lower(db.func.trim(Stakeholder.email)) == user.email.strip().lower(),
+        )
+        .first()
+        is not None
+    )
+
 @pubs_bp.route('', methods=['GET'])
 @jwt_required()
 def list_pubs():
@@ -206,7 +244,9 @@ def create_publication():
     
     pub = Publication(
         title=data.get('title', 'Untitled Publication'),
-        description=data.get('description', '')
+        description=data.get('description', ''),
+        source_collection_id=data.get('source_collection_id'),
+        created_by=int(get_jwt_identity()),
     )
     
     db.session.add(pub)
@@ -220,7 +260,9 @@ def get_pub(pub_id):
     p = Publication.query.get_or_404(pub_id)
     def serialize(node):
         # Prefer snapshots so the preview matches what would actually be exported
-        title   = node.title_snapshot   or (node.topic.title   if node.topic else 'Untitled')
+        title = _select_publication_title(
+            node.title_snapshot, node.topic.title if node.topic else 'Untitled'
+        )
         content = _select_publication_content(
             node.content_snapshot,
             node.topic.content if node.topic else '',
@@ -305,7 +347,12 @@ def set_public_hosting(pub_id):
 @pubs_bp.route('/<int:pub_id>/nodes', methods=['POST'])
 @jwt_required()
 def save_nodes(pub_id):
-    payload = request.get_json()  # expect {"tree": [...]}
+    publication = Publication.query.get_or_404(pub_id)
+    if not _can_manage_publication(publication):
+        return jsonify({'error': 'Forbidden'}), 403
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get('tree'), list):
+        return jsonify({'error': 'tree must be a list'}), 400
     PublicationNode.query.filter_by(publication_id=pub_id).delete()
 
     def walk(nodes, parent_id=None):
@@ -370,15 +417,15 @@ def preview_mobile_knowledge_base(pub_id):
 def _serialize_pdf_node(node, children, tag_ids, include_all=False):
     title = getattr(node, 'title_snapshot', None)
     content = getattr(node, 'content_snapshot', None)
-    if not title or not content:
+    if title is None or content is None:
         topic = node.topic if hasattr(node, 'topic') else None
         if topic:
             topic_data = topic.to_dict()
-            title = title or topic_data.get('title', 'Untitled')
+            title = title if title is not None else topic_data.get('title', 'Untitled')
             content = _select_publication_content(content, topic_data.get('content', ''))
         else:
-            title = title or 'Unknown'
-            content = content or ''
+            title = title if title is not None else 'Unknown'
+            content = content if content is not None else ''
 
     return {
         'id': node.id,

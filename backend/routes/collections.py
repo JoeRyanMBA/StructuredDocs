@@ -1,5 +1,5 @@
 from flask import Blueprint, request, jsonify, current_app
-from flask_jwt_extended import jwt_required
+from flask_jwt_extended import jwt_required, get_jwt_identity
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict
 import uuid
@@ -747,6 +747,8 @@ def publish_collection(collection_id):
             existing_pub.form_number = collection.form_number
             existing_pub.source_collection_id = collection.id
             existing_pub.branding_template_name = get_export_branding_template_for_collection(collection.id)
+            if existing_pub.created_by is None:
+                existing_pub.created_by = int(get_jwt_identity())
             # Use naive UTC to match DB column
             existing_pub.created_at = datetime.utcnow()
             current_app.logger.debug(f"🎯 PUBLISH: Deleting existing publication nodes")
@@ -852,6 +854,7 @@ def publish_collection(collection_id):
             form_number=collection.form_number,
             source_collection_id=collection.id,
             branding_template_name=get_export_branding_template_for_collection(collection.id),
+            created_by=int(get_jwt_identity()),
         )
         db.session.add(publication)
         db.session.flush()

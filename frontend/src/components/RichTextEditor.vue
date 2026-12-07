@@ -212,6 +212,8 @@
 </template>
 
 <script>
+import { sanitizeHtml } from '@/utils/sanitize.js'
+
 export default {
   name: 'RichTextEditor',
   props: {
@@ -252,11 +254,10 @@ export default {
   watch: {
     modelValue(newVal) {
       const el = this.$refs.editorEl
-      if (el && el.innerHTML !== newVal) {
-        el.innerHTML = newVal || ''
-        this.continueOrderedListsAfterImages(el)
+      const sanitized = sanitizeHtml(newVal)
+      if (el && el.innerHTML !== sanitized) {
+        this.setContent(sanitized)
         this._savedRange = null
-        this.refreshImageContext()
       }
     },
     spellcheck(newVal) {
@@ -270,11 +271,9 @@ export default {
   },
   mounted() {
     if (this.$refs.editorEl) {
-      this.$refs.editorEl.innerHTML = this.modelValue || ''
-      this.continueOrderedListsAfterImages(this.$refs.editorEl)
+      this.setContent(this.modelValue)
       this.setSpellcheck(this.spellcheck)
       this.$refs.editorEl.setAttribute('lang', this.spellcheckLang || 'en-US')
-      this.refreshImageContext()
     }
     document.addEventListener('mousedown', this.onDocumentMouseDown)
     window.addEventListener('resize', this.updateImageResizeHandle)
@@ -2003,8 +2002,10 @@ export default {
     },
     setContent(html) {
       if (this.$refs.editorEl) {
-        this.$refs.editorEl.innerHTML = html || ''
+        this.$refs.editorEl.innerHTML = sanitizeHtml(html)
+        this.continueOrderedListsAfterImages(this.$refs.editorEl)
         this.refreshTableContext()
+        this.refreshImageContext()
       }
     },
     getContent() {

@@ -1,4 +1,5 @@
 import { marked } from 'marked'
+import { sanitizeHtml } from './sanitize.js'
 
 function slugify(text) {
   return String(text)
@@ -50,9 +51,10 @@ function buildRenderer() {
 export function renderTopicMarkdown(content) {
   if (!content) return ''
   const markdown = String(content).replace(/(\!\[[^\]]*\]\([^)]+\))\{[^}]*\}/g, '$1')
-  return marked.parse(markdown, {
+  const html = marked.parse(markdown, {
     breaks: false,
     gfm: true,
     renderer: buildRenderer(),
   })
+  return sanitizeHtml(html)
 }

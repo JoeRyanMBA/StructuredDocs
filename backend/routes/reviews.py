@@ -230,7 +230,6 @@ def request_review():
         logger.info(f"Starting email notification process for review {review.id}")
         logger.info(f"Reviewer: {reviewer.name} ({reviewer.email})")
         logger.info(f"Topic: {topic.title}")
-        logger.debug(f"Review token: {token.token}")
         
         try:
             logger.info(f"Attempting to send email to {reviewer.email} for topic '{topic.title}'")
@@ -249,8 +248,6 @@ def request_review():
                 review.email_delivery_unavailable = False
                 db.session.commit()
                 current_app.logger.info(f" Email notification sent successfully to {reviewer.email}")
-                current_app.logger.debug(f"📄 Review token: {token.token}")
-                current_app.logger.debug(f"🔗 Review URL: http://localhost:5173/review/{token.token}")
             else:
                 review.email_delivery_unavailable = True
                 db.session.commit()
@@ -389,23 +386,39 @@ def follow_up_review(review_id):
         reviewer = review.reviewer
         topic = review.topic
         
-        # Find the review token for this review, or create one if missing
-        review_token = ReviewToken.query.filter_by(review_id=review.id).first()
+        # Select the newest usable token; regenerate rather than mailing an
+        # expired, exhausted, or deactivated invitation.
+        candidates = ReviewToken.query.filter_by(review_id=review.id).order_by(
+            ReviewToken.id.desc()
+        ).all()
+        review_token = next(
+            (candidate for candidate in candidates if candidate.is_valid()[0]),
+            None,
+        )
         if not review_token:
             # Create a new token if one doesn't exist
-            current_app.logger.warning(f" No token found for review {review_id}, creating new one")
+            current_app.logger.warning("No usable token found for review %s; creating one", review_id)
             import secrets
             from datetime import timedelta
             
+            for candidate in candidates:
+                if candidate.is_active:
+                    candidate.is_active = False
+                    candidate.used_at = candidate.used_at or datetime.utcnow()
+
             review_token = ReviewToken(
                 token=secrets.token_urlsafe(32),
                 review_id=review.id,
                 reviewer_email=reviewer.email,
-                expires_at=review.due_date + timedelta(days=7) if review.due_date else datetime.utcnow() + timedelta(days=14)
+                expires_at=max(
+                    review.due_date + timedelta(days=7)
+                    if review.due_date else datetime.utcnow() + timedelta(days=14),
+                    datetime.utcnow() + timedelta(days=14),
+                )
             )
             db.session.add(review_token)
             db.session.commit()
-            current_app.logger.info(f" Created new token for review {review_id}: {review_token.token[:10]}...")
+            current_app.logger.info("Created a replacement token for review %s", review_id)
         
         # Send follow-up reminder email
         current_app.logger.debug(f" Sending follow-up reminder for review {review_id}")
