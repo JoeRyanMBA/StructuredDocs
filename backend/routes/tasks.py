@@ -3,7 +3,7 @@ Task management routes for StructuredDocs
 Handles CRUD operations for tasks and their associations with projects, collections, and topics
 """
 
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy.orm import joinedload
 from sqlalchemy import desc, and_, or_
@@ -17,6 +17,21 @@ from backend.utils.tasks import enqueue_task  # enqueue helper
 from backend.extensions import limiter  # optional limiter
 
 tasks_bp = Blueprint('tasks', __name__, url_prefix='/api/tasks')
+
+
+def _can_delete_task(task):
+    from .users import _require_admin
+    user, error = _require_admin()
+    if error is None:
+        return True
+    try:
+        user = db.session.get(User, int(get_jwt_identity()))
+    except (TypeError, ValueError):
+        user = None
+    if not user or not user.active:
+        return False
+    owner = (task.created_by or '').strip().lower()
+    return owner in {(user.email or '').strip().lower(), (user.name or '').strip().lower()}
 
 
 def _resolve_assignee(assigned_to: str):
@@ -216,7 +231,9 @@ def create_task():
             collection_id=data.get('collection_id'),
             topic_id=data.get('topic_id'),
             assigned_to=data.get('assigned_to'),
-            created_by=data.get('created_by'),
+            created_by=(User.query.get(int(get_jwt_identity())).email
+                        if get_jwt_identity() is not None
+                        else None),
             tags=json.dumps(normalized_tags)
         )
 
@@ -389,6 +406,8 @@ def delete_task(task_id):
     """Delete a task"""
     try:
         task = Task.query.get_or_404(task_id)
+        if not _can_delete_task(task):
+            return jsonify({'error': 'Forbidden'}), 403
         db.session.delete(task)
         db.session.commit()
         return jsonify({"message": "Task deleted successfully"})

@@ -276,7 +276,7 @@ def test_token_submitted_review_html_is_sanitized(review_app):
     repeat = review_app.test_client().post(
         '/api/review/safe-test-token/feedback', json={'recommendation': 'reject'},
     )
-    assert repeat.status_code == 409
+    assert repeat.status_code == 403
     assert review.recommendation == 'approve_with_changes'
 
 

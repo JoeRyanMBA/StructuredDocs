@@ -469,10 +469,7 @@ def _convert_word_to_markdown(file_content, import_doc_id):
             
             if stored_images:
                 for img in stored_images:
-                    current_app.logger.debug(f"   ✅ {img['filename']} -> {img['public_url']}")
-                    current_app.logger.debug(f"      Backend: {img['backend_path']}")
-                    current_app.logger.debug(f"      Frontend: {img['frontend_path']}")
-                    current_app.logger.info(f"   ✅ Stored image: {img['filename']} (URL: {img['public_url']})")
+                    current_app.logger.info("Stored imported image %s", img['filename'])
             else:
                 current_app.logger.debug(f"   ⚠️  No images were successfully stored!")
                 current_app.logger.warning(f"⚠️  IMAGE PROCESSING: No images were successfully stored")
@@ -838,7 +835,7 @@ def _extract_and_store_links(document_id, content, position=0):
         
         db.session.add(import_link)
         links_extracted += 1
-        current_app.logger.debug(f"LINK EXTRACTED: [{title}]({url}) - type: {link_type}, internal: {is_internal}")
+        current_app.logger.debug("Link extracted (type=%s, internal=%s)", link_type, is_internal)
     
     # Extract plain URLs (not already captured as markdown links)
     existing_urls = set()
@@ -880,7 +877,7 @@ def _extract_and_store_links(document_id, content, position=0):
         
         db.session.add(import_link)
         links_extracted += 1
-        current_app.logger.debug(f"URL EXTRACTED: {url} - type: {link_type}, internal: {is_internal}")
+        current_app.logger.debug("URL extracted (type=%s, internal=%s)", link_type, is_internal)
     
     return links_extracted
 
@@ -2148,7 +2145,7 @@ def get_import_history():
         result = []
         for i, doc in enumerate(docs):
             try:
-                current_app.logger.info(f"Processing doc {i+1}: ID={doc.id}, filename={doc.filename}")
+                current_app.logger.info("Processing import document %s", doc.id)
                 doc_dict = doc.to_dict(include_items=False)
                 result.append(doc_dict)
                 current_app.logger.info(f"Successfully processed doc {doc.id}")

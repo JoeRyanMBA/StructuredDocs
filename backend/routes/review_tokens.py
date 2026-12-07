@@ -10,6 +10,8 @@ from ..extensions import limiter
 from ..services.review_sequences import apply_topic_status_for_review, advance_sequence_for_review
 from ..utils.settings import get_setting
 from ..utils.review_identity import current_review_stakeholder
+from ..utils.sanitization import clean_plain_text
+from ..utils.email_service import email_service
 from .topics import _sanitize_content
 
 review_tokens_bp = Blueprint('review_tokens_api', __name__)
@@ -61,30 +63,51 @@ def generate_review_token(review_id):
         token = secrets.token_urlsafe(32)
         
         # Set expiration (default 30 days)
-        expires_in_days = data.get('expires_in_days', 30)
+        try:
+            expires_in_days = int(data.get('expires_in_days', 30))
+            max_access_count = int(data.get('max_access_count', ReviewToken.DEFAULT_MAX_ACCESS_COUNT))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Token expiry and access limit must be integers'}), 400
+        if expires_in_days < 1 or max_access_count < 1:
+            return jsonify({'error': 'Token expiry and access limit must be positive'}), 400
         expires_at = datetime.now() + timedelta(days=expires_in_days)
-        
-        # Create token record
+
+        now = datetime.now()
+        existing_tokens = ReviewToken.query.filter_by(review_id=review_id, is_active=True).all()
+        for existing in existing_tokens:
+            existing.is_active = False
+            existing.used_at = existing.used_at or now
+
         review_token = ReviewToken(
             token=token,
             review_id=review_id,
             reviewer_email=review.reviewer.email if review.reviewer else data.get('reviewer_email'),
             expires_at=expires_at,
-            max_access_count=data.get('max_access_count', ReviewToken.DEFAULT_MAX_ACCESS_COUNT)
+            max_access_count=max_access_count
         )
         
         db.session.add(review_token)
         db.session.commit()
-        
-        # Generate email template
-        email_template = generate_email_template(review, review_token)
-        
+
+        email_sent = email_service.send_review_notification(
+            reviewer_email=review_token.reviewer_email,
+            reviewer_name=review.reviewer.name if review.reviewer else review_token.reviewer_email,
+            topic_title=review.topic.title,
+            topic_id=review.topic_id,
+            author_message=review.author_message,
+            due_date=review.due_date,
+            priority=review.priority,
+            review_token=review_token.token,
+        )
+        review.email_delivery_unavailable = not email_sent
+        db.session.commit()
+
         return jsonify({
             'success': True,
-            'token': token,
-            'review_url': f'/review/{token}',
+            'token_id': review_token.id,
             'expires_at': expires_at.isoformat(),
-            'email_template': email_template
+            'max_access_count': review_token.max_access_count,
+            'email_sent': bool(email_sent),
         }), 201
         
     except Exception as e:
@@ -108,10 +131,22 @@ def get_review_by_token(token):
         # Track distinct access sessions instead of counting every reload.
         now = datetime.now()
         if not review_token.last_accessed_at or (now - review_token.last_accessed_at) > ACCESS_COUNT_WINDOW:
-            review_token.access_count += 1
-        if not review_token.accessed_at:
-            review_token.accessed_at = now
-        review_token.last_accessed_at = now
+            values = {
+                'access_count': ReviewToken.access_count + 1,
+                'last_accessed_at': now,
+            }
+            if review_token.accessed_at is None:
+                values['accessed_at'] = now
+            consumed = ReviewToken.query.filter(
+                ReviewToken.id == review_token.id,
+                ReviewToken.is_active.is_(True),
+                ReviewToken.access_count < ReviewToken.max_access_count,
+            ).update(values, synchronize_session=False)
+            if not consumed:
+                db.session.rollback()
+                return jsonify({'error': 'Token access limit exceeded'}), 403
+        else:
+            review_token.last_accessed_at = now
         db.session.commit()
         
         # Get review and topic data
@@ -126,9 +161,9 @@ def get_review_by_token(token):
             'review': {
                 'id': review.id,
                 'topic_id': topic.id,
-                'topic_title': topic.title,
-                'topic_content': topic.content,
-                'author_message': review.author_message,
+                'topic_title': clean_plain_text(topic.title),
+                'topic_content': _sanitize_content(topic.content),
+                'author_message': clean_plain_text(review.author_message),
                 'due_date': review.due_date.isoformat() if review.due_date else None,
                 'priority': review.priority,
                 'status': review.status
@@ -155,7 +190,7 @@ def submit_review_feedback(token):
         if not review_token:
             return jsonify({'error': 'Invalid review token'}), 404
             
-        is_valid, message = review_token.is_valid()
+        is_valid, message = review_token.is_valid(allow_exhausted=True)
         if not is_valid:
             return jsonify({'error': message}), 403
             
@@ -232,6 +267,7 @@ def submit_review_feedback(token):
 
         # Mark token as used
         review_token.used_at = datetime.now()
+        review_token.is_active = False
         
         db.session.commit()
 
@@ -285,12 +321,12 @@ def submit_review_feedback(token):
         
     except IntegrityError as e:
         db.session.rollback()
-        current_app.logger.warning('Review token feedback integrity error for token %s: %s', token, str(e))
+        current_app.logger.warning('Review token feedback integrity error')
         return jsonify({'error': 'Unable to save feedback. Please verify feedback fields and try again.'}), 400
     except Exception as e:
         db.session.rollback()
-        current_app.logger.exception('Unexpected error while submitting token feedback for token %s', token)
-        return jsonify({'error': str(e)}), 500
+        current_app.logger.exception('Unexpected error while submitting token feedback')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @review_tokens_bp.route('/api/reviews/<int:review_id>/feedback', methods=['GET'])

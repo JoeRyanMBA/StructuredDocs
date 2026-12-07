@@ -125,7 +125,7 @@ def refresh_token():
 
 
 @users_bp.route('/logout', methods=['POST'])
-@jwt_required(refresh=True)
+@jwt_required(verify_type=False)
 def logout():
     """Revoke the user's JWTs and clear JWT cookies."""
     try:
@@ -470,7 +470,7 @@ def request_password_reset():
 @users_bp.route('/reset-password/<token>', methods=['POST'])
 def reset_password(token):
     """Reset password using token"""
-    current_app.logger.debug(f" Password reset with token: {token[:10]}...")
+    current_app.logger.debug("Processing password reset token")
     try:
         data = request.get_json()
         new_password = data.get('password')
@@ -522,7 +522,7 @@ def reset_password(token):
 @users_bp.route('/validate-reset-token/<token>', methods=['GET'])
 def validate_reset_token(token):
     """Validate a password reset token without using it"""
-    current_app.logger.debug(f" Validating reset token: {token[:10]}...")
+    current_app.logger.debug("Validating password reset token")
     try:
         # Find token
         reset_token = PasswordResetToken.query.filter_by(token=token).first()

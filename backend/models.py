@@ -325,6 +325,11 @@ class Publication(db.Model):
         db.ForeignKey('collections.id', ondelete='SET NULL'),
         nullable=True
     )
+    created_by = db.Column(
+        db.Integer,
+        db.ForeignKey('users.id', ondelete='SET NULL'),
+        nullable=True,
+    )
     branding_template_name = db.Column(db.String(120), nullable=True)
     is_public = db.Column(
         db.Boolean,
@@ -357,6 +362,7 @@ class Publication(db.Model):
             "description": self.description,
             "form_number": self.form_number,
             "source_collection_id": self.source_collection_id,
+            "created_by": self.created_by,
             "branding_template_name": self.branding_template_name,
             "is_public": bool(self.is_public),
             "public_slug": self.public_slug,
@@ -372,7 +378,7 @@ class Publication(db.Model):
 
     if TYPE_CHECKING:
         # Hint constructor parameters for static analysis (SQLAlchemy supplies these dynamically at runtime)
-        def __init__(self, id: int | None = None, title: str = ..., description: str | None = None, form_number: str | None = None, source_collection_id: int | None = None, branding_template_name: str | None = None, is_public: bool = False, public_slug: str | None = None, created_at: datetime | None = None): ...
+        def __init__(self, id: int | None = None, title: str = ..., description: str | None = None, form_number: str | None = None, source_collection_id: int | None = None, created_by: int | None = None, branding_template_name: str | None = None, is_public: bool = False, public_slug: str | None = None, created_at: datetime | None = None): ...
 
 class PublicationNode(db.Model):
     __tablename__ = 'publication_nodes'
@@ -1234,6 +1240,7 @@ class Review(db.Model):
     )
     
     def to_dict(self):
+        from .utils.sanitization import clean_plain_text
         return {
             "id": self.id,
             "topic_id": self.topic_id,
@@ -1251,10 +1258,10 @@ class Review(db.Model):
             "completed_at": self.completed_at.isoformat() if self.completed_at else None,
             "follow_up_sent_at": self.follow_up_sent_at.isoformat() if self.follow_up_sent_at else None,
             "email_delivery_unavailable": bool(self.email_delivery_unavailable),
-            "feedback": self.feedback,
+            "feedback": clean_plain_text(self.feedback),
             "recommendation": self.recommendation,
-            "review_notes": self.review_notes,
-            "author_message": self.author_message,
+            "review_notes": clean_plain_text(self.review_notes),
+            "author_message": clean_plain_text(self.author_message),
             "edited_content": self.edited_content,
             "sequence_id": self.sequence_id,
             "sequence_position": self.sequence_position,
@@ -1329,7 +1336,6 @@ class ReviewToken(db.Model):
     def to_dict(self):
         return {
             "id": self.id,
-            "token": self.token,
             "review_id": self.review_id,
             "reviewer_email": self.reviewer_email,
             "created_at": self.created_at.isoformat() if self.created_at else None,
@@ -1344,12 +1350,9 @@ class ReviewToken(db.Model):
     
     @property
     def effective_max_access_count(self):
-        configured_limit = self.max_access_count or 0
-        if self.used_at is None and configured_limit < self.DEFAULT_MAX_ACCESS_COUNT:
-            return self.DEFAULT_MAX_ACCESS_COUNT
-        return configured_limit
+        return self.max_access_count
 
-    def is_valid(self):
+    def is_valid(self, allow_exhausted=False):
         """Check if token is still valid for use"""
         if self.review and self.review.status == 'declined':
             return False, "Review has been declined"
@@ -1359,7 +1362,11 @@ class ReviewToken(db.Model):
         if datetime.now() > self.expires_at:
             return False, "Token has expired"
             
-        if self.access_count >= self.effective_max_access_count:
+        access_limit = self.effective_max_access_count
+        if (
+            self.access_count > access_limit
+            or (self.access_count == access_limit and not allow_exhausted)
+        ):
             return False, "Token access limit exceeded"
             
         return True, "Token is valid"
@@ -1424,21 +1431,22 @@ class ReviewFeedback(db.Model):
     review = relationship("Review", backref="feedback_items")
     
     def to_dict(self):
+        from .utils.sanitization import clean_plain_text
         return {
             "id": self.id,
             "review_id": self.review_id,
             "feedback_type": self.feedback_type,
-            "section_title": self.section_title,
+            "section_title": clean_plain_text(self.section_title),
             "page_number": self.page_number,
             "paragraph_number": self.paragraph_number,
-            "line_reference": self.line_reference,
-            "original_text": self.original_text,
-            "suggested_text": self.suggested_text,
-            "comment": self.comment,
-            "rationale": self.rationale,
+            "line_reference": clean_plain_text(self.line_reference),
+            "original_text": clean_plain_text(self.original_text),
+            "suggested_text": clean_plain_text(self.suggested_text),
+            "comment": clean_plain_text(self.comment),
+            "rationale": clean_plain_text(self.rationale),
             "priority": self.priority,
             "impact": self.impact,
-            "author_response": self.author_response,
+            "author_response": clean_plain_text(self.author_response),
             "status": self.status,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "responded_at": self.responded_at.isoformat() if self.responded_at else None
@@ -1647,19 +1655,21 @@ class ReviewBatchToken(db.Model):
 
     batch = relationship('ReviewBatch', back_populates='tokens')
 
-    def is_valid(self):
+    def is_valid(self, allow_exhausted=False):
         if not self.is_active:
             return False, "Token has been deactivated"
         if datetime.now() > self.expires_at:
             return False, "Token has expired"
-        if self.access_count >= self.max_access_count:
+        if (
+            self.access_count > self.max_access_count
+            or (self.access_count == self.max_access_count and not allow_exhausted)
+        ):
             return False, "Token access limit exceeded"
         return True, "Token is valid"
 
     def to_dict(self):
         return {
             'id': self.id,
-            'token': self.token,
             'batch_id': self.batch_id,
             'reviewer_email': self.reviewer_email,
             'created_at': self.created_at.isoformat() if self.created_at else None,

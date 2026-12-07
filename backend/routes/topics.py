@@ -153,11 +153,14 @@ def topics_usage_summary():
 def create_topic():
     data = request.get_json() or {}
     try:
+        requested_status = data.get('status', 'draft')
+        if requested_status == 'approved':
+            return jsonify({'error': 'Topics can only be approved through the review workflow'}), 403
         topic = Topic(
             title=(data.get('title') or 'Untitled'),
             content=_sanitize_content(data.get('content')),
             frontmatter=data.get('frontmatter'),
-            status=data.get('status', 'draft')
+            status=requested_status
         )
         db.session.add(topic)
         db.session.commit()
@@ -205,6 +208,8 @@ def update_topic(topic_id):
         topic.title   = data.get('title', topic.title)
         topic.content = _sanitize_content(data.get('content', topic.content))
         topic.frontmatter = data.get('frontmatter', topic.frontmatter)
+        if data.get('status') == 'approved' and topic.status != 'approved':
+            return jsonify({'error': 'Topics can only be approved through the review workflow'}), 403
         if 'status' in data:
             topic.status = data['status']
         db.session.commit()

@@ -79,7 +79,7 @@ class ImageHandler:
         # Ensure directories exist (for local fallback)
         try:
             self.backend_images_dir.mkdir(parents=True, exist_ok=True)
-            current_app.logger.info(f"📁 Created/verified backend images directory: {self.backend_images_dir}")
+            current_app.logger.info("Created/verified backend images directory")
             
             # Test write permission
             test_file = self.backend_images_dir / '.write_test'
@@ -87,17 +87,16 @@ class ImageHandler:
             test_file.unlink()
             current_app.logger.info(f"✅ Backend directory is writable")
         except PermissionError as e:
-            current_app.logger.error(f"❌ PERMISSION DENIED: Cannot write to backend images directory: {e}")
-            current_app.logger.error(f"   Path: {self.backend_images_dir}")
+            current_app.logger.error("PERMISSION DENIED: Cannot write to backend images directory")
             current_app.logger.error(f"   This will cause images to fail to save!")
         except Exception as e:
-            current_app.logger.error(f"❌ Failed to create backend images directory: {e}")
+            current_app.logger.error("Failed to create backend images directory")
             
         try:
             self.frontend_images_dir.mkdir(parents=True, exist_ok=True)
-            current_app.logger.info(f"📁 Created/verified frontend images directory: {self.frontend_images_dir}")
-        except Exception as e:
-            current_app.logger.error(f"❌ Failed to create frontend images directory: {e}")
+            current_app.logger.info("Created/verified frontend images directory")
+        except Exception:
+            current_app.logger.error("Failed to create frontend images directory")
     
     def extract_and_store_images(self, temp_media_dir, markdown_content):
         """
@@ -180,7 +179,7 @@ class ImageHandler:
             if png_path is None:
                 continue
             image_files.append(png_path)
-            current_app.logger.info(f"Converted {vector_path} to {png_path}")
+            current_app.logger.info("Converted vector image to PNG")
             old_ref = f"media/{vector_path.name}"
             new_ref = f"media/{png_path.name}"
             updated_content = updated_content.replace(old_ref, new_ref)
@@ -230,7 +229,7 @@ class ImageHandler:
                     current_app.logger.warning(f"⚠️  Image storage returned None: {temp_image_path.name}")
             except Exception as e:
                 failed_count += 1
-                current_app.logger.error(f"Failed to process image {temp_image_path}: {str(e)}", exc_info=True)
+                current_app.logger.error("Failed to process imported image")
                 continue
 
         current_app.logger.info(f"📊 Image extraction summary: {success_count} succeeded, {failed_count} failed out of {len(image_files)} total")
@@ -332,7 +331,7 @@ class ImageHandler:
             # Save to storage backend
             try:
                 public_url = self.storage.save_file(img_data, storage_path, content_type)
-                current_app.logger.info(f"   ✅ Saved to storage: {public_url}")
+                current_app.logger.info("Saved image to configured storage")
             except Exception as save_err:
                 current_app.logger.error(f"   ❌ Failed to save to storage: {save_err}")
                 return None
@@ -362,7 +361,7 @@ class ImageHandler:
             return image_info
             
         except Exception as e:
-            current_app.logger.error(f"❌ CRITICAL: Failed to store image {temp_image_path}: {str(e)}", exc_info=True)
+            current_app.logger.error("CRITICAL: Failed to store imported image")
             return None
     
     def _optimize_image(self, source_path, dest_path):
@@ -378,12 +377,12 @@ class ImageHandler:
             bool: True if successful, False if failed
         """
         try:
-            current_app.logger.info(f"   🖼️  Opening image: {source_path}")
+            current_app.logger.info("Opening imported image")
             
             # Get source file size for validation
             source_size = source_path.stat().st_size
             if source_size == 0:
-                current_app.logger.error(f"   ❌ Source file is empty: {source_path}")
+                current_app.logger.error("Source image file is empty")
                 return False
             
             with Image.open(source_path) as img:
@@ -405,18 +404,18 @@ class ImageHandler:
                 elif dest_path.suffix.lower() == '.png':
                     save_kwargs['compress_level'] = 6
                 
-                current_app.logger.info(f"   💾 Saving optimized image to: {dest_path}")
+                current_app.logger.info("Saving optimized image")
                 img.save(dest_path, **save_kwargs)
                 current_app.logger.info(f"   ✅ Successfully saved optimized image")
                 
                 # Verify file was written and has content
                 if not dest_path.exists():
-                    current_app.logger.error(f"   ❌ File was not created after save: {dest_path}")
+                    current_app.logger.error("Optimized image file was not created")
                     return False
                 
                 saved_size = dest_path.stat().st_size
                 if saved_size == 0:
-                    current_app.logger.error(f"   ❌ File is zero-sized after save: {dest_path}")
+                    current_app.logger.error("Optimized image file is zero-sized")
                     current_app.logger.error(f"      Source file size: {source_size} bytes")
                     # Remove the empty file
                     try:
@@ -429,7 +428,7 @@ class ImageHandler:
                 return True
                 
         except PermissionError as e:
-            current_app.logger.error(f"   ❌ PERMISSION DENIED writing to {dest_path}: {e}")
+            current_app.logger.error("PERMISSION DENIED writing optimized image")
             # Try fallback copy
             try:
                 shutil.copy2(source_path, dest_path)
@@ -446,7 +445,7 @@ class ImageHandler:
                 return False
         except Exception as e:
             # Fallback: just copy the file if optimization fails
-            current_app.logger.warning(f"   ⚠️  Image optimization failed for {source_path}: {str(e)}")
+            current_app.logger.warning("Image optimization failed")
             try:
                 shutil.copy2(source_path, dest_path)
                 current_app.logger.info(f"   ✅ Fallback: Successfully copied image without optimization")
@@ -463,7 +462,7 @@ class ImageHandler:
                 if dest_path.exists():
                     return True
                 else:
-                    current_app.logger.error(f"   ❌ Fallback copy created no file at {dest_path}")
+                    current_app.logger.error("Fallback image copy created no file")
                     return False
             except Exception as copy_err:
                 current_app.logger.error(f"   ❌ Fallback copy also failed: {copy_err}")
