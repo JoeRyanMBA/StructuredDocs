@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from flask import Blueprint, request, jsonify, current_app, make_response
 from flask_jwt_extended import (
     create_access_token, create_refresh_token,
-    jwt_required, get_jwt_identity,
+    jwt_required, get_jwt_identity, get_jwt,
     set_access_cookies, set_refresh_cookies, unset_jwt_cookies,
 )
 from sqlalchemy import func
@@ -312,6 +312,7 @@ def update_user(user_id):
             if user.active and not new_active:
                 if user.role == 'admin' and User.query.filter_by(role='admin', active=True).count() <= 1:
                     return jsonify({"error": "Cannot deactivate the last admin user"}), 409
+                user.auth_version += 1
             if user.active != new_active:
                 log_audit('deactivate' if not new_active else 'reactivate', 'user', user.id,
                           details={'name': user.name, 'email': user.email})
@@ -348,6 +349,8 @@ def delete_user(user_id):
             if admin_count <= 1:
                 return jsonify({"error": "Cannot delete the last admin user"}), 409
         
+        if user.active:
+            user.auth_version += 1
         user.active = False
         log_audit('deactivate', 'user', user.id, details={'name': user.name, 'email': user.email})
         db.session.commit()

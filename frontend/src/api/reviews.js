@@ -37,8 +37,11 @@ export async function getPendingReviews(reviewerId = null) {
   return apiGet(url)
 }
 
-export async function getMyReviews(requesterId) {
-  return apiGet(`/api/reviews/my-reviews?requester_id=${requesterId}`)
+export async function getMyReviews(requesterId = null) {
+  const url = requesterId
+    ? `/api/reviews/my-reviews?requester_id=${requesterId}`
+    : '/api/reviews/my-reviews'
+  return apiGet(url)
 }
 
 export async function getTopicReviews(topicId) {

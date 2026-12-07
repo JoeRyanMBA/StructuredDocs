@@ -4,7 +4,7 @@ from flask_jwt_extended import create_access_token
 from sqlalchemy import event
 
 from backend.extensions import db, jwt
-from backend.models import Variable, VariableValue
+from backend.models import User, Variable, VariableValue
 from backend.routes.variables import variables_bp
 
 
@@ -21,6 +21,11 @@ def variables_app(tmp_path):
     app.register_blueprint(variables_bp)
     with app.app_context():
         db.create_all()
+        db.session.add_all([
+            User(id=1, name='Admin', email='admin@example.com', role='admin'),
+            User(id=2, name='Author', email='author@example.com', role='author'),
+        ])
+        db.session.commit()
         yield app
         db.session.remove()
         db.drop_all()
@@ -108,3 +113,17 @@ def test_initial_value_write_failure_rolls_back_variable(variables_app):
     assert response.status_code == 500
     assert Variable.query.count() == 0
     assert VariableValue.query.count() == 0
+
+
+@pytest.mark.parametrize(('method', 'url'), [
+    ('post', '/api/variables'),
+    ('put', '/api/variables/1'),
+    ('delete', '/api/variables/1'),
+    ('post', '/api/variables/1/values'),
+    ('put', '/api/variables/values/1'),
+    ('delete', '/api/variables/values/1'),
+])
+def test_global_variable_mutations_require_admin(variables_app, method, url):
+    headers = {'Authorization': f'Bearer {create_access_token(identity="2")}'}
+    response = getattr(variables_app.test_client(), method)(url, json={}, headers=headers)
+    assert response.status_code == 403

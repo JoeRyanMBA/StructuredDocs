@@ -230,6 +230,8 @@ def _pdf_sanitize_text(s: str, *, strip_images: bool = False) -> str:
         pass
     # Remove script/style tags entirely
     s = re.sub(r'<\s*(script|style)[^>]*>.*?<\s*/\s*\1\s*>', '', s, flags=re.IGNORECASE|re.DOTALL)
+    if strip_images:
+        s = re.sub(r'<\s*img\b[^>]*>', '', s, flags=re.IGNORECASE | re.DOTALL)
     # Normalize <br> HTML tags to XHTML self-closing form required by ReportLab's XML parser
     s = re.sub(r'<br\s*/?>', '<br/>', s, flags=re.IGNORECASE)
     # Replace unsupported tags with their inner text (expanded list)
@@ -2881,10 +2883,6 @@ def convert_image_to_base64(image_src):
                     except (OSError, PermissionError):
                         pass
 
-        # Legacy pandoc imports are allowed only from an explicit import temp subtree.
-        if normalized_src.startswith('/tmp/import_'):
-            candidate_paths.append(normalized_src)
-
         full_image_path = None
         for candidate in candidate_paths:
             candidate = candidate.strip()
@@ -2896,8 +2894,6 @@ def convert_image_to_base64(image_src):
                 or real_candidate.startswith(os.path.realpath(root) + os.sep)
                 for root in candidate_roots if root
             )
-            if normalized_src.startswith('/tmp/import_') and real_candidate.startswith('/tmp/import_'):
-                allowed = True
             if allowed and os.path.isfile(real_candidate):
                 full_image_path = real_candidate
                 break
@@ -3084,6 +3080,13 @@ def convert_markdown_to_html(markdown_text):
         'td': ['colspan', 'rowspan'],
         'th': ['colspan', 'rowspan', 'scope'],
     }
+    def allow_attribute(tag, name, value):
+        if tag == 'a' and name == 'href':
+            normalized = re.sub(r'[\s\x00-\x20\x7f-\xa0]+', '', unescape(value)).lower()
+            if normalized.startswith('data:'):
+                return False
+        return name in allowed_attributes.get(tag, ()) or name in allowed_attributes['*']
+
     css_sanitizer = CSSSanitizer(allowed_css_properties={
         'float', 'shape-outside', 'width', 'height', 'max-width', 'max-height',
         'text-align', 'margin', 'margin-left', 'margin-right',
@@ -3092,7 +3095,7 @@ def convert_markdown_to_html(markdown_text):
     sanitized = bleach.clean(
         rendered,
         tags=allowed_tags,
-        attributes=allowed_attributes,
+        attributes=allow_attribute,
         protocols=['http', 'https', 'mailto', 'data'],
         strip=True,
         css_sanitizer=css_sanitizer,

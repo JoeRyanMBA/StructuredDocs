@@ -44,6 +44,15 @@ def _can_manage_review(review, user, stakeholder):
         return True
     return bool(stakeholder and stakeholder.id == review.reviewer_id)
 
+def _can_manage_request(review, user, stakeholder):
+    return _is_admin(user) or bool(stakeholder and stakeholder.id == review.requested_by)
+
+def _visible_review(review, user, stakeholder):
+    data = review.to_dict()
+    if not _is_admin(user) and (not stakeholder or review.reviewer_id != stakeholder.id):
+        data.pop('review_notes', None)
+    return data
+
 # Base GET endpoint for /api/reviews
 @reviews_bp.route('/', methods=['GET'])
 @jwt_required()
@@ -279,8 +288,12 @@ def start_review(review_id):
         if review.status != 'pending':
             return jsonify({'error': 'Review is not in pending status'}), 400
             
-        review.status = 'in_progress'
-        review.started_at = datetime.utcnow()
+        updated = Review.query.filter_by(id=review.id, status='pending').update(
+            {'status': 'in_progress', 'started_at': datetime.utcnow()}, synchronize_session='fetch'
+        )
+        if not updated:
+            db.session.rollback()
+            return jsonify({'error': 'Review is not in pending status'}), 409
         
         db.session.commit()
         
@@ -316,12 +329,19 @@ def submit_review(review_id):
         if data['recommendation'] not in ['approve', 'approve_with_changes', 'reject', 'needs_more_info']:
             return jsonify({'error': 'Invalid recommendation'}), 400
         
-        # Update review
-        review.status = 'completed'
-        review.completed_at = datetime.utcnow()
-        review.feedback = data.get('feedback', '')
-        review.recommendation = data['recommendation']
-        review.review_notes = data.get('review_notes', '')
+        updated = Review.query.filter(
+            Review.id == review.id,
+            Review.status.in_(('pending', 'in_progress')),
+        ).update({
+            'status': 'completed',
+            'completed_at': datetime.utcnow(),
+            'feedback': data.get('feedback', ''),
+            'recommendation': data['recommendation'],
+            'review_notes': data.get('review_notes', ''),
+        }, synchronize_session='fetch')
+        if not updated:
+            db.session.rollback()
+            return jsonify({'error': 'Review cannot be modified in current status'}), 409
         
         # Handle sequence advancement if this is part of a sequence
         sequence_advanced = False
@@ -355,6 +375,11 @@ def follow_up_review(review_id):
     try:
         # Get the review
         review = Review.query.get_or_404(review_id)
+        stakeholder, error = current_review_stakeholder()
+        if error:
+            return error
+        if not _can_manage_request(review, _current_user(), stakeholder):
+            return jsonify({'error': 'Forbidden'}), 403
         
         # Check if review is still pending
         if review.status != 'pending':
@@ -407,33 +432,34 @@ def follow_up_review(review_id):
                 current_app.logger.info(f" Follow-up reminder sent successfully to {reviewer.email}")
                 return jsonify({
                     'message': 'Follow-up reminder sent successfully',
-                    'review': review.to_dict(),
+                    'review': _visible_review(review, _current_user(), stakeholder),
                     'email_sent': True
                 }), 200
 
             current_app.logger.warning(f" Follow-up recorded but email delivery failed for {reviewer.email}")
             return jsonify({
                 'message': 'Follow-up recorded, but email delivery failed',
-                'review': review.to_dict(),
+                'review': _visible_review(review, _current_user(), stakeholder),
                 'email_sent': False,
                 'warning': 'Email delivery is unavailable. Check email service configuration.'
             }), 200
                 
         except Exception as email_error:
-            current_app.logger.error(f" Follow-up email error: {str(email_error)}")
+            current_app.logger.exception("Follow-up email error")
             # Preserve action result even if email transport fails.
             review.follow_up_sent_at = datetime.utcnow()
             review.email_delivery_unavailable = True
             db.session.commit()
             return jsonify({
                 'message': 'Follow-up recorded, but email delivery failed',
-                'review': review.to_dict(),
+                'review': _visible_review(review, _current_user(), stakeholder),
                 'email_sent': False,
-                'warning': str(email_error)
+                'warning': 'Email delivery is unavailable. Check email service configuration.'
             }), 200
         
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception("Unexpected error while sending follow-up review reminder")
+        return jsonify({'error': 'An internal error has occurred.'}), 500
 
 
 @reviews_bp.route('/<int:review_id>/cancel', methods=['POST'])
@@ -442,6 +468,11 @@ def cancel_or_reassign_review(review_id):
     """Cancel an in-flight review, optionally reassigning to a new reviewer."""
     try:
         review = Review.query.get_or_404(review_id)
+        stakeholder, error = current_review_stakeholder()
+        if error:
+            return error
+        if not _can_manage_request(review, _current_user(), stakeholder):
+            return jsonify({'error': 'Forbidden'}), 403
         data = request.get_json(silent=True) or {}
 
         if review.status not in ['pending', 'in_progress']:
@@ -473,6 +504,19 @@ def cancel_or_reassign_review(review_id):
                 return jsonify({'error': 'Selected replacement reviewer cannot perform reviews'}), 400
 
         now = datetime.utcnow()
+        actor_id = get_jwt_identity()
+        notes = (
+            f"Canceled by requester (user_id={actor_id})"
+            + (f". Reason: {cancellation_message}" if cancellation_message else '')
+        )
+        updated = Review.query.filter(
+            Review.id == review.id,
+            Review.status.in_(('pending', 'in_progress')),
+        ).update({'status': 'declined', 'completed_at': now, 'review_notes': notes},
+                 synchronize_session='fetch')
+        if not updated:
+            db.session.rollback()
+            return jsonify({'error': 'Review is no longer available for cancellation'}), 409
 
         # Deactivate any outstanding review links so old invitations cannot be used.
         active_tokens = ReviewToken.query.filter_by(review_id=review.id, is_active=True).all()
@@ -482,14 +526,6 @@ def cancel_or_reassign_review(review_id):
 
         previous_reviewer = review.reviewer
         previous_reviewer_name = previous_reviewer.name if previous_reviewer else None
-
-        actor_id = get_jwt_identity()
-        review.status = 'declined'
-        review.completed_at = now
-        review.review_notes = (
-            f"Canceled by requester (user_id={actor_id})"
-            + (f". Reason: {cancellation_message}" if cancellation_message else '')
-        )
 
         created_review = None
         created_token = None
@@ -572,7 +608,7 @@ def cancel_or_reassign_review(review_id):
 
         return jsonify({
             'message': 'Review reassigned successfully' if reassigned else 'Review canceled successfully',
-            'canceled_review': review.to_dict(),
+            'canceled_review': _visible_review(review, _current_user(), stakeholder),
             'replacement_review': created_review.to_dict() if created_review else None,
             'emails': {
                 'notify_cancelled_reviewer_requested': notify_cancelled_reviewer,
@@ -596,23 +632,22 @@ def cancel_or_reassign_review(review_id):
 def get_pending_reviews():
     """Get all pending reviews for the current user"""
     try:
+        stakeholder, error = current_review_stakeholder()
+        if error:
+            return error
+        user = _current_user()
         reviewer_id = request.args.get('reviewer_id', type=int)
-        
-        if reviewer_id:
-            # Get reviews assigned to specific reviewer
-            reviews = Review.query.filter(
-                and_(
-                    Review.reviewer_id == reviewer_id,
-                    Review.status.in_(['pending', 'in_progress'])
-                )
-            ).order_by(Review.due_date.asc()).all()
-        else:
-            # Get all pending reviews
-            reviews = Review.query.filter(
-                Review.status.in_(['pending', 'in_progress'])
-            ).order_by(Review.due_date.asc()).all()
-        
-        return jsonify([review.to_dict() for review in reviews])
+        query = Review.query.filter(Review.status.in_(['pending', 'in_progress']))
+        if not _is_admin(user):
+            if not stakeholder:
+                return jsonify([])
+            if reviewer_id and reviewer_id != stakeholder.id:
+                return jsonify({'error': 'Forbidden'}), 403
+            query = query.filter(Review.reviewer_id == stakeholder.id)
+        elif reviewer_id:
+            query = query.filter(Review.reviewer_id == reviewer_id)
+        reviews = query.order_by(Review.due_date.asc()).all()
+        return jsonify([_visible_review(review, user, stakeholder) for review in reviews])
         
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -622,16 +657,27 @@ def get_pending_reviews():
 def get_my_reviews():
     """Get reviews requested by the current user"""
     try:
+        stakeholder, error = current_review_stakeholder()
+        if error:
+            return error
+        user = _current_user()
         requester_id = request.args.get('requester_id', type=int)
-        
-        if not requester_id:
-            return jsonify({'error': 'requester_id is required'}), 400
+        if not _is_admin(user):
+            if not stakeholder:
+                return jsonify([])
+            if requester_id and requester_id != stakeholder.id:
+                return jsonify({'error': 'Forbidden'}), 403
+            requester_id = stakeholder.id
+        elif not requester_id:
+            if not stakeholder:
+                return jsonify([])
+            requester_id = stakeholder.id
             
         reviews = Review.query.filter(
             Review.requested_by == requester_id
         ).order_by(Review.requested_at.desc()).all()
         
-        return jsonify([review.to_dict() for review in reviews])
+        return jsonify([_visible_review(review, user, stakeholder) for review in reviews])
         
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -641,11 +687,17 @@ def get_my_reviews():
 def get_topic_reviews(topic_id):
     """Get all reviews for a specific topic"""
     try:
-        reviews = Review.query.filter(
-            Review.topic_id == topic_id
-        ).order_by(Review.requested_at.desc()).all()
-        
-        return jsonify([review.to_dict() for review in reviews])
+        stakeholder, error = current_review_stakeholder()
+        if error:
+            return error
+        user = _current_user()
+        query = Review.query.filter(Review.topic_id == topic_id)
+        if not _is_admin(user):
+            if not stakeholder:
+                return jsonify([])
+            query = query.filter(or_(Review.reviewer_id == stakeholder.id, Review.requested_by == stakeholder.id))
+        reviews = query.order_by(Review.requested_at.desc()).all()
+        return jsonify([_visible_review(review, user, stakeholder) for review in reviews])
         
     except Exception as e:
         return jsonify({'error': str(e)}), 500

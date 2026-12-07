@@ -19,6 +19,8 @@ from sqlalchemy.exc import IntegrityError
 
 from ..services.pdf_generator import generate_pdf
 from ..services.kb_generator import generate_mobile_kb_html
+from .topics import _sanitize_content
+from .users import _require_admin
 
 
 
@@ -73,7 +75,7 @@ def resolve_snippets(content, selected_tag_ids, include_all=False):
 
         snippet = Snippet.query.get(snippet_id)
         if snippet and snippet.content:
-            snippet_html = mistune.html(snippet.content)
+            snippet_html = _sanitize_content(mistune.html(snippet.content))
             placeholder.replace_with(BeautifulSoup(snippet_html, 'html.parser'))
         else:
             remove_adjacent_brs(placeholder)
@@ -245,6 +247,9 @@ def get_pub(pub_id):
 @jwt_required()
 def set_public_hosting(pub_id):
     """Enable or disable unauthenticated hosting for a publication snapshot."""
+    _, error = _require_admin()
+    if error:
+        return error
     pub = Publication.query.get_or_404(pub_id)
     data = request.get_json(silent=True) or {}
 

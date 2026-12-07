@@ -46,7 +46,7 @@
           </router-link>
           <div class="dropdown-divider"></div>
           <button @click="logout" class="dropdown-item">
-            <i class="bi bi-box-arrow-right"></i> Logout
+            <i class="bi bi-box-arrow-right"></i> Log out on all devices
           </button>
         </div>
       </div>

@@ -30,6 +30,9 @@
 
 ### **For Images to Work Correctly:**
 
+Word imports reject archives with more than 10,000 entries, an entry over 50 MiB,
+or more than 200 MiB of expanded data. Split larger documents before importing.
+
 1. **Document Format**: Use Word documents (.docx)
 2. **Image Embedding**: Images must be EMBEDDED (not linked)
    - ✅ Copy/paste images directly into Word

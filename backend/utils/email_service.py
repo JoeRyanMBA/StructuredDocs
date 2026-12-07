@@ -15,6 +15,7 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime
 import logging
+from html import escape
 from typing import Optional
 
 try:  # Optional dependency for provider APIs
@@ -141,11 +142,11 @@ class EmailService:
             <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
               <tr>
                 <td valign="middle" align="left" style="width:220px;padding-right:16px;">
-                  <img src="{logo_url}" alt="StructuredDocs" height="36"
+                  <img src="{escape(logo_url, quote=True)}" alt="StructuredDocs" height="36"
                        style="display:block;max-width:220px;" />
                 </td>
                 <td valign="middle" align="right">
-                  <p style="color:#1f2933;margin:0;font-size:20px;font-weight:600;">{title}</p>
+                  <p style="color:#1f2933;margin:0;font-size:20px;font-weight:600;">{escape(str(title))}</p>
                 </td>
               </tr>
             </table>
@@ -172,9 +173,9 @@ class EmailService:
         """Return a branded call-to-action button for use inside email body HTML."""
         return (
             f'<div style="text-align:center;margin:28px 0;">'
-            f'<a href="{url}" style="background:{color};color:#fff;padding:13px 28px;'
+            f'<a href="{escape(str(url), quote=True)}" style="background:{escape(str(color), quote=True)};color:#fff;padding:13px 28px;'
             f'text-decoration:none;border-radius:6px;font-weight:bold;font-size:15px;">'
-            f'{label}</a></div>'
+            f'{escape(str(label))}</a></div>'
         )
 
     @staticmethod
@@ -182,7 +183,7 @@ class EmailService:
         return (
             f'<p style="color:#6c757d;font-size:12px;margin-top:4px;">'
             f'If the button above does not work, copy this link into your browser:<br>'
-            f'<a href="{url}" style="color:#008C9E;">{url}</a></p>'
+            f'<a href="{escape(str(url), quote=True)}" style="color:#008C9E;">{escape(str(url))}</a></p>'
         )
 
     def send_review_notification(self, reviewer_email, reviewer_name, topic_title,
@@ -245,25 +246,25 @@ class EmailService:
         priority_color = priority_colors.get(priority or 'medium', '#008C9E')
 
         topics_html = ''.join(
-            f'<li style="padding:4px 0;">{title}</li>'
+            f'<li style="padding:4px 0;">{escape(str(title))}</li>'
             for title in topic_titles
         )
 
         message_block = (
             f'<div style="background:#f0f9f9;border-left:4px solid #008C9E;padding:12px 16px;'
             f'margin:16px 0;border-radius:4px;">'
-            f'<strong>Message from requester:</strong><br>{author_message}</div>'
+            f'<strong>Message from requester:</strong><br>{escape(str(author_message))}</div>'
             if author_message else ''
         )
 
         body = f"""
-    <p>Hello {reviewer_name},</p>
+    <p>Hello {escape(str(reviewer_name))},</p>
     <p>You have been assigned <strong>{len(topic_titles)} topic{'s' if len(topic_titles) != 1 else ''}</strong> for review.</p>
     <div style="background:#f8f9fa;padding:16px;border-radius:6px;margin:16px 0;">
       <p style="margin:0 0 8px;font-weight:bold;">Topics to Review:</p>
       <ul style="margin:0;padding-left:20px;">{topics_html}</ul>
     </div>
-    <p><strong>Priority:</strong> <span style="color:{priority_color};font-weight:bold;">{(priority or 'medium').upper()}</span></p>
+    <p><strong>Priority:</strong> <span style="color:{priority_color};font-weight:bold;">{escape(str(priority or 'medium').upper())}</span></p>
     <p><strong>Due Date:</strong> {due_str}</p>
     {message_block}
     {self._cta_button('Open Review Portal', portal_url)}
@@ -617,26 +618,26 @@ class EmailService:
 
         rows_html = ""
         for label, (old_val, new_val) in changes.items():
-            old_str = str(old_val) if old_val not in (None, "") else "—"
-            new_str = str(new_val) if new_val not in (None, "") else "—"
+            old_str = escape(str(old_val)) if old_val not in (None, "") else "—"
+            new_str = escape(str(new_val)) if new_val not in (None, "") else "—"
             if is_new:
                 rows_html += (
-                    f'<tr><td style="padding:6px 12px;color:#6c757d;width:140px">{label}</td>'
+                    f'<tr><td style="padding:6px 12px;color:#6c757d;width:140px">{escape(str(label))}</td>'
                     f'<td style="padding:6px 12px"><strong>{new_str}</strong></td></tr>'
                 )
             else:
                 rows_html += (
-                    f'<tr><td style="padding:6px 12px;color:#6c757d;width:140px">{label}</td>'
+                    f'<tr><td style="padding:6px 12px;color:#6c757d;width:140px">{escape(str(label))}</td>'
                     f'<td style="padding:6px 12px">'
                     f'<span style="text-decoration:line-through;color:#adb5bd">{old_str}</span>'
                     f' &rarr; <strong>{new_str}</strong></td></tr>'
                 )
 
         body = f"""
-    <p>Hello {to_name},</p>
-    <p>{action_text} by <strong>{actor_name}</strong>.</p>
+    <p>Hello {escape(str(to_name))},</p>
+    <p>{action_text} by <strong>{escape(str(actor_name))}</strong>.</p>
     <div style="background:#f8f9fa;border-radius:6px;margin:16px 0;overflow:hidden;border:1px solid #dee2e6;">
-      <div style="background:#e9ecef;padding:8px 12px;font-weight:bold;">{task_title}</div>
+      <div style="background:#e9ecef;padding:8px 12px;font-weight:bold;">{escape(str(task_title))}</div>
       <table style="width:100%;border-collapse:collapse;font-size:0.9rem">
         {rows_html}
       </table>
@@ -685,10 +686,10 @@ class EmailService:
             body = f"""
     <p>This is a test email to confirm SMTP delivery from StructuredDocs.</p>
     <ul>
-      <li><strong>From:</strong> {self.from_name} &lt;{self.from_email}&gt;</li>
-      <li><strong>Server:</strong> {self.smtp_server}:{self.smtp_port}</li>
+      <li><strong>From:</strong> {escape(self.from_name)} &lt;{escape(self.from_email)}&gt;</li>
+      <li><strong>Server:</strong> {escape(self.smtp_server)}:{self.smtp_port}</li>
     </ul>
-    <p>You can visit the app here: <a href="{base_url}" style="color:#008C9E;">{base_url}</a></p>
+    <p>You can visit the app here: <a href="{escape(base_url, quote=True)}" style="color:#008C9E;">{escape(base_url)}</a></p>
     <p style="color:#6c757d;font-size:13px;">Timestamp: {datetime.now().isoformat()}</p>"""
             html_content = self._email_layout('Email Configuration Test', body, base_url)
             text_content = (
@@ -809,8 +810,8 @@ class EmailService:
         sequential_block = ""
         if is_sequential and sequence_position and total_reviewers:
             sequential_block = (
-                f'<p><strong>Sequential Review:</strong> This is step {sequence_position} '
-                f'of {total_reviewers} in a sequential review process.</p>'
+                f'<p><strong>Sequential Review:</strong> This is step {escape(str(sequence_position))} '
+                f'of {escape(str(total_reviewers))} in a sequential review process.</p>'
                 '<p>The sequential review process gets feedback or approval from a '
                 'Subject Matter Expert (SME) before other feedback. This step ensures '
                 'any technical elements or procedures are correct before getting '
@@ -822,20 +823,20 @@ class EmailService:
             message_block = (
                 f'<div style="background:#f0f9f9;border-left:4px solid #008C9E;'
                 f'padding:12px 16px;margin:16px 0;border-radius:4px;">'
-                f'<strong>Message from {author_name}:</strong><br>{author_message}</div>'
+                f'<strong>Message from {escape(str(author_name))}:</strong><br>{escape(str(author_message))}</div>'
             )
 
         topic_id_line = ""
         if topic_id:
-            topic_id_line = f'<p style="margin:4px 0;"><strong>Topic ID:</strong> {topic_id}</p>'
+            topic_id_line = f'<p style="margin:4px 0;"><strong>Topic ID:</strong> {escape(str(topic_id))}</p>'
         
         body = f"""
-    <p>Hello {reviewer_name},</p>
+    <p>Hello {escape(str(reviewer_name))},</p>
     <p>You have been requested to review the following topic:</p>
     <div style="background:#f8f9fa;padding:16px;border-radius:6px;margin:16px 0;">
-      <p style="margin:0 0 6px;font-weight:bold;font-size:1.05em;">{topic_title}</p>
-      <p style="margin:4px 0;"><strong>Requested by:</strong> {author_name}</p>
-      <p style="margin:4px 0;"><strong>Due Date:</strong> {due_date_str}</p>
+      <p style="margin:0 0 6px;font-weight:bold;font-size:1.05em;">{escape(str(topic_title))}</p>
+      <p style="margin:4px 0;"><strong>Requested by:</strong> {escape(str(author_name))}</p>
+      <p style="margin:4px 0;"><strong>Due Date:</strong> {escape(str(due_date_str))}</p>
       {topic_id_line}
     </div>
     {sequential_block}
@@ -923,17 +924,17 @@ StructuredDocs Review System
             formatted_due_date = due_date.strftime('%B %d, %Y') if due_date else 'Not specified'
 
         message_block = (
-            f'<p><strong>Message from Author:</strong></p><p>{author_message}</p>'
+            f'<p><strong>Message from Author:</strong></p><p>{escape(str(author_message))}</p>'
             if author_message else ''
         )
 
         body = f"""
-    <p>Hello {reviewer_name},</p>
+    <p>Hello {escape(str(reviewer_name))},</p>
     <p>You have been requested to review the following document:</p>
     <div style="background:#f8f9fa;padding:16px;border-radius:6px;margin:16px 0;border-left:4px solid #008C9E;">
-      <p style="margin:0 0 6px;font-weight:bold;font-size:1.05em;">Topic #{topic_id}: {topic_title}</p>
-      <p style="margin:4px 0;"><strong>Priority:</strong> {priority.title()}</p>
-      <p style="margin:4px 0;"><strong>Due Date:</strong> {formatted_due_date}</p>
+      <p style="margin:0 0 6px;font-weight:bold;font-size:1.05em;">Topic #{escape(str(topic_id))}: {escape(str(topic_title))}</p>
+      <p style="margin:4px 0;"><strong>Priority:</strong> {escape(str(priority.title()))}</p>
+      <p style="margin:4px 0;"><strong>Due Date:</strong> {escape(str(formatted_due_date))}</p>
       {message_block}
     </div>
     {self._cta_button('Start Review', review_url)}
@@ -991,10 +992,10 @@ StructuredDocs Review System
         header_title = "⏰ Follow-up: Review Pending" if is_follow_up else "⏰ Review Reminder"
 
         body = f"""
-    <p>Hello {reviewer_name},</p>
+    <p>Hello {escape(str(reviewer_name))},</p>
     <p>{reminder_text} that you have a pending review:</p>
     <div style="background:#fff8e1;padding:16px;border-radius:6px;margin:16px 0;border-left:4px solid #ffc107;">
-      <p style="margin:0 0 6px;font-weight:bold;font-size:1.05em;">{topic_title}</p>
+      <p style="margin:0 0 6px;font-weight:bold;font-size:1.05em;">{escape(str(topic_title))}</p>
       <p style="margin:4px 0;"><strong>Due Date:</strong> {due_date.strftime('%B %d, %Y')}</p>
     </div>
     {self._cta_button('Complete Review', review_url)}
@@ -1038,7 +1039,7 @@ StructuredDocs Review System
         if replacement_reviewer_name:
             replacement_line = (
                 f'<p style="margin:4px 0;"><strong>Reassigned To:</strong> '
-                f'{replacement_reviewer_name}</p>'
+                f'{escape(str(replacement_reviewer_name))}</p>'
             )
 
         reason_block = ''
@@ -1046,15 +1047,15 @@ StructuredDocs Review System
             reason_block = (
                 '<div style="background:#f8f9fa;padding:12px;border-radius:6px;'
                 'margin:12px 0;border-left:4px solid #6c757d;">'
-                f'<p style="margin:0;"><strong>Reason:</strong> {reason}</p>'
+                f'<p style="margin:0;"><strong>Reason:</strong> {escape(str(reason))}</p>'
                 '</div>'
             )
 
         body = f"""
-    <p>Hello {reviewer_name},</p>
+    <p>Hello {escape(str(reviewer_name))},</p>
     <p>The review request below has been canceled and no action is required from you.</p>
     <div style="background:#fff3cd;padding:16px;border-radius:6px;margin:16px 0;border-left:4px solid #ffc107;">
-      <p style="margin:0 0 6px;font-weight:bold;font-size:1.05em;">Topic #{topic_id}: {topic_title}</p>
+      <p style="margin:0 0 6px;font-weight:bold;font-size:1.05em;">Topic #{escape(str(topic_id))}: {escape(str(topic_title))}</p>
       <p style="margin:4px 0;"><strong>Status:</strong> Canceled</p>
       {replacement_line}
     </div>
@@ -1092,9 +1093,9 @@ If you have questions, contact the requestor in StructuredDocs.
                                           created_by_admin=True, admin_name=None,
                                           base_url=None):
         """Create HTML email content for password setup"""
-        greeting = f"Hello {user_name}," if user_name else "Hello,"
+        greeting = f"Hello {escape(str(user_name))}," if user_name else "Hello,"
         if created_by_admin and admin_name:
-            intro = f"An administrator ({admin_name}) has created an account for you on StructuredDocs."
+            intro = f"An administrator ({escape(str(admin_name))}) has created an account for you on StructuredDocs."
         elif created_by_admin:
             intro = "An administrator has created an account for you on StructuredDocs."
         else:
@@ -1162,7 +1163,7 @@ StructuredDocs Team
 
     def _create_password_reset_email_html(self, user_name, reset_url, base_url=None):
         """Create HTML email content for password reset"""
-        greeting = f"Hello {user_name}," if user_name else "Hello,"
+        greeting = f"Hello {escape(str(user_name))}," if user_name else "Hello,"
 
         body = f"""
     <p>{greeting}</p>

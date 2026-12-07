@@ -23,7 +23,7 @@
             >
               {{ expired ? 'Continue to Sign In' : extensionPending ? 'Continuing...' : 'Stay Logged In' }}
             </button>
-            <button class="btn btn-outline-secondary" @click="$emit('logout')">Log Out Now</button>
+            <button class="btn btn-outline-secondary" @click="$emit('logout')">Log Out on All Devices</button>
           </div>
         </div>
       </div>
