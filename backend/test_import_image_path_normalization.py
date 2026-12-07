@@ -6,6 +6,7 @@ import zipfile
 from pathlib import Path
 
 from flask import Flask
+import pytest
 
 from backend.services import pdf_generator as pdf_generator_module
 from backend.services import kb_generator as kb_generator_module
@@ -170,6 +171,39 @@ def test_convert_markdown_to_html_escapes_image_alt_text_and_strips_event_handle
 
     assert '<script>' not in html
     assert 'onerror=' not in html
+
+
+@pytest.mark.parametrize(
+    'url',
+    [
+        'javascript:alert(document.cookie)',
+        'JaVaScRiPt:alert(1)',
+        'data:text/html,<script>alert(1)</script>',
+        '//attacker.example/path',
+        'javascript&#58;alert(1)',
+    ],
+)
+def test_convert_markdown_to_html_rejects_unsafe_link_destinations(url):
+    html = convert_markdown_to_html(f'[Open]({url})')
+
+    assert html == '<p>Open</p>'
+
+
+@pytest.mark.parametrize(
+    'url',
+    [
+        'https://example.com/docs',
+        'http://example.com/docs',
+        '/api/public/guide',
+        './related',
+        '#section',
+    ],
+)
+def test_convert_markdown_to_html_preserves_safe_link_destinations(url):
+    html = convert_markdown_to_html(f'[Open]({url})')
+
+    assert f'href="{url}"' in html
+    assert 'rel="noopener noreferrer"' in html
 
 
 def test_convert_markdown_to_html_coalesces_soft_wrapped_paragraph_lines():

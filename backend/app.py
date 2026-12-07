@@ -1153,7 +1153,7 @@ p { color: #666; }
                     return resp
                 
                 print("Frontend asset not found")
-                return (f"Not Found: {filename}", 404)
+                return "Not Found", 404
             except Exception:
                 print("Error serving frontend asset")
                 return "Internal Server Error", 500

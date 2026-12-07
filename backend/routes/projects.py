@@ -13,6 +13,33 @@ from ..utils.audit import log_audit
 
 projects_bp = Blueprint('projects', __name__, url_prefix='/api/projects')
 
+
+def _can_manage_project_stakeholders(project_id):
+    try:
+        user_id = int(get_jwt_identity())
+    except (TypeError, ValueError):
+        return False
+    user = db.session.get(User, user_id)
+    if not user or not user.active:
+        return False
+    if user.role == 'admin':
+        return True
+    if not user.email:
+        return False
+    return (
+        db.session.query(ProjectStakeholder.id)
+        .join(Stakeholder, Stakeholder.id == ProjectStakeholder.stakeholder_id)
+        .filter(
+            ProjectStakeholder.project_id == project_id,
+            ProjectStakeholder.role == 'project_manager',
+            Stakeholder.active.is_(True),
+            db.func.lower(db.func.trim(Stakeholder.email)) == user.email.strip().lower(),
+        )
+        .first()
+        is not None
+    )
+
+
 @projects_bp.route('/roles', methods=['GET'])
 @jwt_required()
 def get_allowed_project_roles():
@@ -275,6 +302,8 @@ def add_project_stakeholder(project_id):
             current_app.logger.error(f"Error querying project {project_id}: {proj_err}", exc_info=True)
             return jsonify({"error": f"Error finding project: {str(proj_err)}"}), 500
         current_app.logger.info(f"Project {project_id} found: {project.name}")
+        if not _can_manage_project_stakeholders(project_id):
+            return jsonify({"error": "Project manager or admin access required"}), 403
 
         # Allowed roles — derive directly from SQLAlchemy Enum definitions
         try:
@@ -460,20 +489,17 @@ def add_project_stakeholder(project_id):
                 return jsonify({"error": f"Failed to query stakeholder: {str(query_err)}"}), 500
             
             if not stakeholder:
-                # Map project role to stakeholder role if needed
-                # Default to 'stakeholder' for the Stakeholder.role field
-                # The actual project-specific role is stored in ProjectStakeholder.role
-                sh_role = stakeholder_role if stakeholder_role in stakeholder_role_enums else 'stakeholder'
-                
-                current_app.logger.info(f"Creating new Stakeholder: name={data['name']}, email={data['email']}, sh_role={sh_role}")
+                current_app.logger.info(
+                    f"Creating new Stakeholder: name={data['name']}, email={data['email']}"
+                )
                 try:
                     stakeholder = Stakeholder(
                         name=data['name'],
                         email=data['email'],
                         title=data.get('title'),
                         organization=data.get('organization'),
-                        role=sh_role,
-                        can_review=bool(data.get('can_review', True)),
+                        role='stakeholder',
+                        can_review=False,
                         active=True  # Explicitly set active status
                     )
                 except TypeError as te:

@@ -1356,6 +1356,8 @@ class ReviewToken(db.Model):
         """Check if token is still valid for use"""
         if self.review and self.review.status == 'declined':
             return False, "Review has been declined"
+        if self.review and self.review.reviewer and not self.review.reviewer.active:
+            return False, "Reviewer is inactive"
         if not self.is_active:
             return False, "Token has been deactivated"
         
@@ -1656,6 +1658,8 @@ class ReviewBatchToken(db.Model):
     batch = relationship('ReviewBatch', back_populates='tokens')
 
     def is_valid(self, allow_exhausted=False):
+        if self.batch and self.batch.reviewer and not self.batch.reviewer.active:
+            return False, "Reviewer is inactive"
         if not self.is_active:
             return False, "Token has been deactivated"
         if datetime.now() > self.expires_at:
