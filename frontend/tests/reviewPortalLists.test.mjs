@@ -3,7 +3,12 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { compileStyle, parse } from '@vue/compiler-sfc'
 import { JSDOM } from 'jsdom'
-import { renderTopicMarkdown } from '../src/utils/topicMarkdown.js'
+
+const { window } = new JSDOM('')
+globalThis.window = window
+globalThis.document = window.document
+
+const { renderTopicMarkdown } = await import('../src/utils/topicMarkdown.js')
 
 const markdown = '1. First level\n   1. Second level\n      1. Third level\n         1. Fourth level'
 const html = '<ol><li>First level<ol><li>Second level<ol><li>Third level<ol start="3"><li>Fourth level</li></ol></li></ol></li></ol></li></ol>'
