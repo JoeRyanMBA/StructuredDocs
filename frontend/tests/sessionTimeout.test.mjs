@@ -8,7 +8,7 @@ const nodeSource = source
   .replace("import axios from 'axios';", 'const axios = globalThis.__sessionAxios;')
   .replace("import { store } from '@/store';", 'const store = globalThis.__sessionStore;')
   .replace("import router from '@/router';", 'const router = globalThis.__sessionRouter;')
-  .replace("import { API_BASE, apiRequest } from '@/api/base.js';", "const API_BASE = ''; const apiRequest = (...args) => globalThis.__sessionRequest(...args);")
+  .replace("import { API_BASE, revokeSession } from '@/api/base.js';", "const API_BASE = ''; const revokeSession = (...args) => globalThis.__sessionRequest(...args);")
 
 function jwtExpiringAt(epochSeconds) {
   const payload = Buffer.from(JSON.stringify({ exp: epochSeconds })).toString('base64url')
