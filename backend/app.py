@@ -529,12 +529,16 @@ p { color: #666; }
         else:
             print(f"{event}: {fields}")
 
+    def request_log_path():
+        rule = getattr(request.url_rule, 'rule', None) if request.url_rule else None
+        return rule or '<unmatched>'
+
     @app.before_request
     def _assign_request_id():  # type: ignore
         rid = request.headers.get('X-Request-ID') or uuid.uuid4().hex[:12]
         request.environ['request_id'] = rid
         if log_json:
-            log_event('request_start', path=request.path, method=request.method, rid=rid, ip=request.remote_addr)
+            log_event('request_start', path=request_log_path(), method=request.method, rid=rid, ip=request.remote_addr)
 
     @app.before_request
     def _update_last_seen():  # type: ignore
@@ -578,7 +582,7 @@ p { color: #666; }
     def _after(resp):  # type: ignore
         rid = request.environ.get('request_id')
         if log_json:
-            log_event('request_end', path=request.path, status=resp.status_code, rid=rid)
+            log_event('request_end', path=request_log_path(), status=resp.status_code, rid=rid)
         resp.headers.setdefault('X-Request-ID', rid)
         return resp
 

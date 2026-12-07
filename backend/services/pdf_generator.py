@@ -18,6 +18,7 @@ from datetime import datetime
 from html import escape, unescape
 from html.parser import HTMLParser
 from pathlib import Path
+import xml.etree.ElementTree as ET
 from bs4 import BeautifulSoup
 import bleach
 from bleach.css_sanitizer import CSSSanitizer
@@ -457,6 +458,9 @@ def _resolve_pdf_renderable_image_path(image_path: str, temp_dir: str | None = N
     ext = os.path.splitext(candidate)[1].lower()
     if ext != '.svg':
         return candidate
+    if not _is_self_contained_svg(candidate):
+        _pdf_debug("Rejected SVG with external resource references")
+        return ''
 
     base_name = os.path.splitext(os.path.basename(candidate))[0] or 'brand_logo'
     conversion_dir = temp_dir or tempfile.mkdtemp(prefix='sd_svg_pdf_')
@@ -496,6 +500,37 @@ def _resolve_pdf_renderable_image_path(image_path: str, temp_dir: str | None = N
             _pdf_debug(f"Warning: fallback SVG converter '{exe}' failed: {exc}")
 
     return candidate
+
+
+def _is_self_contained_svg(path: str) -> bool:
+    """Reject SVGs that can make secondary resource or file requests."""
+    try:
+        source = Path(path).read_text(encoding='utf-8')
+        if '<!DOCTYPE' in source.upper() or '<!ENTITY' in source.upper():
+            return False
+        root = ET.fromstring(source)
+    except (OSError, UnicodeError, ET.ParseError):
+        return False
+
+    blocked_tags = {'script', 'foreignobject'}
+    for element in root.iter():
+        tag = element.tag.rsplit('}', 1)[-1].lower()
+        if tag in blocked_tags:
+            return False
+        for attribute, value in element.attrib.items():
+            attribute_name = attribute.rsplit('}', 1)[-1].lower()
+            text = str(value).strip()
+            if attribute_name in {'href', 'src'} and text and not text.startswith('#'):
+                return False
+            if re.search(r'url\(\s*[\'"]?(?!#)[^)]+\)', text, re.IGNORECASE):
+                return False
+        if tag == 'style':
+            css = element.text or ''
+            if '@import' in css.lower() or re.search(
+                r'url\(\s*[\'"]?(?!#)[^)]+\)', css, re.IGNORECASE
+            ):
+                return False
+    return True
 
 
 def _resolve_local_image_path_for_pdf(src: str) -> str:
@@ -2899,6 +2934,23 @@ def _safe_markdown_link_url(raw_url):
     return escape(url, quote=True)
 
 
+def _safe_image_src(raw_url):
+    url = str(raw_url or '').strip()
+    if not url or any(ord(char) < 32 or ord(char) == 127 for char in url):
+        return ''
+    if any(character in url for character in ('"', "'", '<', '>')):
+        return ''
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    if scheme and scheme not in {'http', 'https', 'data'}:
+        return ''
+    if scheme == 'data' and not url.lower().startswith(('data:image/png', 'data:image/jpeg', 'data:image/gif', 'data:image/webp')):
+        return ''
+    if not scheme and (parsed.netloc or url.startswith('//')):
+        return ''
+    return escape(url, quote=True)
+
+
 def convert_markdown_to_html(markdown_text):
     """Basic markdown to HTML conversion for mobile display"""
     if not markdown_text:
@@ -2923,15 +2975,21 @@ def convert_markdown_to_html(markdown_text):
         alt_text = escape(match.group(1), quote=True)
         image_src = match.group(2)
         base64_src = convert_image_to_base64(image_src)
-        return f'<img src="{base64_src}" alt="{alt_text}" class="mobile-kb-image">'
+        safe_src = _safe_image_src(base64_src)
+        if not safe_src:
+            return alt_text
+        return f'<img src="{safe_src}" alt="{alt_text}" class="mobile-kb-image">'
     
     def replace_html_image(match):
         pre_attrs = match.group(1)
         image_src = match.group(2)
         post_attrs = match.group(3)
         base64_src = convert_image_to_base64(image_src)
+        safe_src = _safe_image_src(base64_src)
+        if not safe_src:
+            return ''
         alt_match = re.search(r'\balt\s*=\s*(["\'])(.*?)\1', pre_attrs + post_attrs, re.IGNORECASE)
-        alt_text = alt_match.group(2) if alt_match else ''
+        alt_text = escape(unescape(alt_match.group(2)), quote=True) if alt_match else ''
         style_match = re.search(r'\bstyle\s*=\s*(["\'])(.*?)\1', pre_attrs + post_attrs, re.IGNORECASE)
         style = style_match.group(2) if style_match else ''
         safe_styles = []
@@ -2943,7 +3001,7 @@ def convert_markdown_to_html(markdown_text):
                 safe_styles.append(declaration)
         style = '; '.join(safe_styles)
         style_attr = f' style="{style}"' if style else ''
-        return f'<img src="{base64_src}" alt="{alt_text}" class="mobile-kb-image"{style_attr}>'
+        return f'<img src="{safe_src}" alt="{alt_text}" class="mobile-kb-image"{style_attr}>'
     
     html = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', replace_markdown_image, html)
     html = re.sub(r'<img([^>]*?)src="([^"]*)"([^>]*?)>', replace_html_image, html)
@@ -3077,6 +3135,8 @@ def convert_markdown_to_html(markdown_text):
         'th': ['colspan', 'rowspan', 'scope'],
     }
     def allow_attribute(tag, name, value):
+        if tag == 'img' and name == 'src':
+            return bool(_safe_image_src(value))
         if tag == 'a' and name == 'href':
             return _safe_markdown_link_url(value) is not None
         return name in allowed_attributes.get(tag, ()) or name in allowed_attributes['*']

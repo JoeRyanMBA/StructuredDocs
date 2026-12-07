@@ -474,6 +474,64 @@ def test_sequence_actions_reject_unrelated_users(review_app, action):
         assert client.post(f'/api/sequences/{sequence.id}/resume', json={}, headers=auth(1)).status_code == 200
 
 
+@pytest.mark.parametrize(
+    'active,can_review',
+    [
+        (False, True),
+        (True, False),
+    ],
+)
+def test_sequence_rejects_inactive_or_ineligible_reviewers(
+    review_app, active, can_review
+):
+    db.session.add_all([
+        User(id=1, name='Sender', email='sender@example.com'),
+        Stakeholder(
+            id=10,
+            name='Reviewer',
+            email='reviewer@example.com',
+            active=active,
+            can_review=can_review,
+        ),
+        Topic(id=1, title='Example'),
+    ])
+    db.session.commit()
+
+    response = review_app.test_client().post(
+        '/api/sequences/',
+        json={'topic_id': 1, 'reviewers': [{'reviewer_id': 10}]},
+        headers=auth(1),
+    )
+
+    assert response.status_code == 403
+    assert ReviewSequence.query.count() == 0
+    assert Review.query.count() == 0
+
+
+def test_sequence_rejects_requester_as_reviewer(review_app):
+    db.session.add_all([
+        User(id=1, name='Sender', email='sender@example.com'),
+        Stakeholder(
+            id=10,
+            name='Sender',
+            email='sender@example.com',
+            active=True,
+            can_review=True,
+        ),
+        Topic(id=1, title='Example'),
+    ])
+    db.session.commit()
+
+    response = review_app.test_client().post(
+        '/api/sequences/',
+        json={'topic_id': 1, 'reviewers': [{'reviewer_id': 10}]},
+        headers=auth(1),
+    )
+
+    assert response.status_code == 403
+    assert ReviewSequence.query.count() == 0
+
+
 @pytest.mark.parametrize('path,payload', [
     ('/api/reviews/request', {'topic_id': 1, 'reviewer_id': 1, 'requested_by': 1}),
     ('/api/reviews/bulk-request', {'topic_ids': [1, 2], 'reviewer_id': 1, 'requested_by': 1}),
