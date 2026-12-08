@@ -429,7 +429,8 @@ import CollectionTree from '@/components/CollectionTree.vue'
 import TopicItem from '@/components/TopicItem.vue'
 import draggable from 'vuedraggable'
 import { useCollectionPublishing } from '@/composables/useCollectionPublishing'
-import { getCollections, getCollection, saveCollections } from '@/api/collections.js'
+import { getCollections, getCollection, saveCollections, updateCollection } from '@/api/collections.js'
+import { toFriendlyAuthError } from '@/api/base.js'
 import { getProjects } from '@/api/projects.js'
 import { getTopics, getTopicTagsMap } from '@/api/topics.js' // You may need to implement this
 import { toast } from '@/composables/useToast'
@@ -1389,20 +1390,11 @@ export default {
         } else {
           payload[propertyName] = this.currentCollection[propertyName];
         }
-        const response = await fetch(`/api/collections/${this.currentCollection.id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        })
-        if (response.ok) {
-          console.log(`✅ Updated collection ${propertyName}`)
-        } else {
-          const error = await response.json()
-          toast.error(`Failed to update ${propertyName}: ${error.error || 'Unknown error'}`)
-        }
+        await updateCollection(this.currentCollection.id, payload)
+        console.log(`✅ Updated collection ${propertyName}`)
       } catch (error) {
         console.error(`Failed to update collection ${propertyName}:`, error)
-  toast.error(`Failed to update ${propertyName}. Please try again.`)
+        toast.error(toFriendlyAuthError(error, `Failed to update ${propertyName}. Please try again.`))
       }
     },
 

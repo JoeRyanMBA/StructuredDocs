@@ -32,7 +32,7 @@
 </template>
 
 <script>
-import axios from 'axios'
+import { apiPost, toFriendlyAuthError } from '@/api/base'
 import { toast } from '@/composables/useToast'
 import { store } from '@/store'
 export default {
@@ -79,7 +79,7 @@ export default {
           message: this.message,
           metadata: { userAgent: navigator.userAgent }
         }
-        await axios.post('/api/feedback', payload)
+        await apiPost('/api/feedback', payload)
         // Hide modal
         const modalEl = this.$refs.modal
         const modal = window.bootstrap.Modal.getInstance(modalEl)
@@ -89,7 +89,7 @@ export default {
         toast.success('Thanks — your report has been sent.')
       } catch (err) {
         console.error(err)
-        toast.error('Failed to send feedback')
+        toast.error(toFriendlyAuthError(err, 'Failed to send feedback'))
       } finally {
         this.submitting = false;
       }
