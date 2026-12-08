@@ -319,6 +319,14 @@ def create_topic_review(topic_id):
             return error
         if requester is None:
             raise RuntimeError('Requester stakeholder was not resolved')
+        if reviewer.id == requester.id and not data.get('reviewer_id'):
+            reviewer = Stakeholder.query.filter(
+                Stakeholder.can_review.is_(True),
+                Stakeholder.active.is_(True),
+                Stakeholder.id != requester.id,
+            ).first()
+            if reviewer is None:
+                return jsonify({'error': 'No reviewer available. Create a reviewer stakeholder or pass reviewer_id.'}), 400
         if reviewer.id == requester.id:
             return jsonify({'error': 'The requester cannot review their own topic'}), 403
 
