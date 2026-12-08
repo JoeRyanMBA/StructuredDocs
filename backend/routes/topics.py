@@ -231,7 +231,7 @@ def update_topic(topic_id):
         topic.frontmatter = new_frontmatter
         if substantive_change and previous_status in {'approved', 'published'}:
             topic.status = 'draft'
-        elif substantive_change:
+        if substantive_change:
             active_reviews = Review.query.filter(
                 Review.topic_id == topic.id,
                 Review.status.in_(('pending', 'in_progress')),
