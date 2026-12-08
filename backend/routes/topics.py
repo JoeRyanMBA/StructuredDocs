@@ -248,6 +248,8 @@ def update_topic(topic_id):
                     active_review.sequence.paused_at = datetime.utcnow()
             if active_reviews:
                 topic.status = 'draft'
+            elif requested_status is not None and previous_status not in {'approved', 'published'}:
+                topic.status = requested_status
         elif 'status' in data:
             topic.status = data['status']
         db.session.commit()
