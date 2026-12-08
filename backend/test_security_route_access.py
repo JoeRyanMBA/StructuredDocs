@@ -9,8 +9,9 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, text
 
+import backend.routes.admin as admin_routes
 from backend.extensions import db, jwt
-from backend.models import FeedbackReport, Notification, User
+from backend.models import FeedbackReport, Link, Notification, User
 from backend.routes.admin import admin_bp
 from backend.routes.diagnostics import diagnostics_bp
 from backend.routes.feedback import feedback_bp
@@ -21,6 +22,7 @@ from backend.routes.stakeholders import stakeholders_bp
 from backend.routes.users import users_bp
 from backend.routes.help_links import help_links_bp
 from backend.routes.collections import collections_bp
+from backend.routes.links import links_bp
 
 
 @pytest.fixture
@@ -37,6 +39,7 @@ def security_app(tmp_path):
     for blueprint in (
         admin_bp, diagnostics_bp, feedback_bp, images_bp, metrics_bp,
         notifications_bp, stakeholders_bp, users_bp, help_links_bp, collections_bp,
+        links_bp,
     ):
         app.register_blueprint(blueprint)
     with app.app_context():
@@ -133,6 +136,72 @@ def test_admin_diagnostics_and_metrics_are_admin_only(security_app, path):
     assert response.status_code == 403
 
 
+def test_admin_api_key_uses_constant_time_comparison(security_app, monkeypatch):
+    api_key = 'test-admin-api-key'
+    monkeypatch.setenv('ADMIN_API_KEY', api_key)
+    comparisons = []
+    compare_digest = admin_routes.hmac.compare_digest
+
+    def track_comparison(supplied, expected):
+        comparisons.append((supplied, expected))
+        return compare_digest(supplied, expected)
+
+    monkeypatch.setattr(admin_routes.hmac, 'compare_digest', track_comparison)
+    response = security_app.test_client().get(
+        '/api/admin/email-status', headers={'X-Admin-Token': api_key}
+    )
+
+    assert response.status_code == 200
+    assert comparisons == [(api_key.encode(), api_key.encode())]
+
+
+@pytest.mark.parametrize(
+    'url',
+    [
+        'javascript:alert(1)',
+        'data:text/html,<script>alert(1)</script>',
+        'https://[::1',
+    ],
+)
+def test_link_creation_rejects_non_http_schemes(security_app, url):
+    response = security_app.test_client().post(
+        '/api/links/',
+        json={'title': 'Unsafe', 'url': url},
+        headers=headers(security_app, 1),
+    )
+
+    assert response.status_code == 400
+    assert Link.query.count() == 0
+
+
+def test_link_update_rejects_unsafe_url_without_partial_changes(security_app):
+    link = Link(title='Original', url='https://example.com')
+    db.session.add(link)
+    db.session.commit()
+
+    response = security_app.test_client().put(
+        f'/api/links/{link.id}',
+        json={'title': 'Changed', 'url': 'javascript:alert(1)'},
+        headers=headers(security_app, 1),
+    )
+
+    assert response.status_code == 400
+    db.session.refresh(link)
+    assert link.title == 'Original'
+    assert link.url == 'https://example.com'
+
+
+def test_link_creation_accepts_http_and_https_urls(security_app):
+    for url in ('http://example.com', 'https://example.com/path'):
+        response = security_app.test_client().post(
+            '/api/links/',
+            json={'title': 'Safe', 'url': url},
+            headers=headers(security_app, 1),
+        )
+        assert response.status_code == 201
+        assert response.get_json()['url'] == url
+
+
 def test_deactivated_admin_token_is_rejected(security_app):
     with security_app.app_context():
         admin = db.session.get(User, 2)
@@ -142,13 +211,13 @@ def test_deactivated_admin_token_is_rejected(security_app):
     client = security_app.test_client()
     admin_headers = headers(security_app, 2)
 
-    assert client.get('/api/admin/stats', headers=admin_headers).status_code == 403
-    assert client.get('/api/notifications', headers=admin_headers).status_code == 200
+    assert client.get('/api/admin/stats', headers=admin_headers).status_code == 401
+    assert client.get('/api/notifications', headers=admin_headers).status_code == 401
     assert client.post(
         '/api/notifications',
         json={'title': 'Blocked', 'message': 'Inactive admin'},
         headers=admin_headers,
-    ).status_code == 403
+    ).status_code == 401
 
 
 def test_svg_upload_is_rejected(security_app):
@@ -166,7 +235,7 @@ def test_inactive_admin_cannot_delete_help_links(security_app):
     with security_app.app_context():
         db.session.get(User, 2).active = False
         db.session.commit()
-    assert security_app.test_client().delete('/api/admin/help-links/1', headers=admin_headers).status_code == 403
+    assert security_app.test_client().delete('/api/admin/help-links/1', headers=admin_headers).status_code == 401
 
 
 def test_deactivation_revokes_access_and_refresh_even_after_reactivation(security_app):

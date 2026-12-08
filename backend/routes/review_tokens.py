@@ -52,7 +52,8 @@ def generate_review_token(review_id):
         stakeholder, error = current_review_stakeholder()
         if error:
             return error
-        if not _can_manage_review(review, _current_user(), stakeholder):
+        user = _current_user()
+        if not _is_admin(user) and not (stakeholder and stakeholder.id == review.reviewer_id):
             return jsonify({'error': 'Forbidden'}), 403
         if review.status not in ('pending', 'in_progress'):
             return jsonify({'error': 'Review is no longer accepting feedback'}), 409

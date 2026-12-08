@@ -41,7 +41,7 @@ def request_rate_limit_key():
     token = view_args.get('token')
     if token:
         discriminator = str(token)
-    else:
+    elif request.path == '/api/users/login':
         data = request.get_json(silent=True)
         if isinstance(data, dict):
             discriminator = str(data.get('email') or data.get('username') or '').strip().lower()
@@ -62,7 +62,7 @@ def token_is_revoked(_jwt_header, jwt_payload):
         return True
 
     user = db.session.get(User, user_id)
-    if not user:
+    if not user or not user.active:
         return True
 
     token_version = jwt_payload.get('auth_version', 0)
@@ -95,4 +95,3 @@ def init_sentry(dsn: str | None):  # lightweight helper
 			(dsn and 0.1) or 0.0))
 		return True
 	return False
-
