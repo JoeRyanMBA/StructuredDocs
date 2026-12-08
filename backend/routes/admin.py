@@ -7,6 +7,7 @@ from ..utils.storage import S3CompatibleStorage, get_storage_backend
 from ..utils.settings import get_setting, set_setting, DEFAULTS
 from sqlalchemy import func, select, text
 from datetime import datetime, timedelta
+import hmac
 import os
 import json
 from typing import Any
@@ -181,7 +182,9 @@ def _require_admin_or_api_key():
     expected = (os.getenv('ADMIN_API_KEY') or '').strip()
     supplied = _extract_bearer_or_raw_token() or (request.headers.get('X-Admin-Token', '') or '').strip()
 
-    if expected and supplied == expected:
+    if expected and hmac.compare_digest(
+        supplied.encode('utf-8'), expected.encode('utf-8')
+    ):
         return None
 
     try:

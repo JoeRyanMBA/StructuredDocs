@@ -1,11 +1,26 @@
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required
+from urllib.parse import urlsplit
 from ..models import db, Link, Topic, TopicLink
 from ..utils.link_reference_codes import assign_missing_link_reference_code, resolve_link_reference_code
 from sqlalchemy import or_, and_, func
 import re
 
 links_bp = Blueprint('links', __name__, url_prefix='/api/links')
+
+
+def _is_safe_link_url(value):
+    if not isinstance(value, str):
+        return False
+    candidate = value.strip()
+    if any(ord(char) < 32 or ord(char) == 127 for char in candidate):
+        return False
+    try:
+        parsed = urlsplit(candidate)
+        return parsed.scheme.lower() in ('http', 'https') and bool(parsed.hostname)
+    except ValueError:
+        return False
+
 
 @links_bp.route('/', methods=['GET'])
 @jwt_required()
@@ -71,6 +86,8 @@ def create_link():
         
         if not data.get('url'):
             return jsonify({'error': 'URL is required'}), 400
+        if not _is_safe_link_url(data['url']):
+            return jsonify({'error': 'URL must use http or https'}), 400
         
         try:
             reference_code = resolve_link_reference_code(Link, data.get('reference_code'))
@@ -118,6 +135,9 @@ def update_link(link_id):
     try:
         link = Link.query.get_or_404(link_id)
         data = request.get_json()
+
+        if 'url' in data and not _is_safe_link_url(data['url']):
+            return jsonify({'error': 'URL must use http or https'}), 400
         
         # Update fields
         if 'title' in data:
