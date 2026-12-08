@@ -252,7 +252,8 @@ import { sanitizeHtml } from '@/utils/sanitize'
 import TagEditor from '@/components/TagEditor.vue'
 import RichTextEditor from '@/components/RichTextEditor.vue'
 import axiosInstance from '@/api/axiosInstance'
-import { apiGet } from '@/api/base'
+import { apiGet, toFriendlyAuthError } from '@/api/base'
+import { toast } from '@/composables/useToast'
 
 import HelpIcon from '@/components/HelpIcon.vue'
 
@@ -456,12 +457,12 @@ export default {
     async fetchLinks() {
       try {
         const qs = this.linkSearch ? `?search=${encodeURIComponent(this.linkSearch)}&include_usage=true` : '?include_usage=true'
-        const res = await fetch(`/api/links/${qs}`)
-        if (res.ok) {
-          const data = await res.json()
-          this.availableLinks = data.links || []
-        }
-      } catch (e) { console.error('Failed to fetch links', e) }
+        const data = await apiGet(`/api/links/${qs}`)
+        this.availableLinks = data.links || []
+      } catch (e) {
+        console.error('Failed to fetch links', e)
+        toast.error(toFriendlyAuthError(e, 'Failed to fetch links'))
+      }
     },
     debouncedFetchLinks() {
       clearTimeout(this._linkDebounceTimer)

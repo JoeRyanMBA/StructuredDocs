@@ -1,6 +1,8 @@
 // Centralized archive service for toggling and fetching archived entities
 // Supports: projects, collections, feedback, bugs
 
+import { apiGet, apiPost } from '@/api/base'
+
 const ENDPOINTS = {
   projects: {
     list: '/api/projects',
@@ -24,17 +26,10 @@ const ENDPOINTS = {
   }
 }
 
-function authHeaders () {
-  const token = localStorage.getItem('access_token')
-  return token ? { 'Authorization': `Bearer ${token}` } : {}
-}
-
 export async function fetchArchived(entityType) {
   const cfg = ENDPOINTS[entityType]
   if (!cfg) throw new Error(`Unsupported entity type: ${entityType}`)
-  const res = await fetch(cfg.list, { headers: { ...authHeaders() } })
-  if (!res.ok) throw new Error(`Failed to fetch ${entityType} (status ${res.status})`)
-  const data = await res.json()
+  const data = await apiGet(cfg.list)
   if (!Array.isArray(data)) return []
   return cfg.filterFn(data)
 }
@@ -42,17 +37,7 @@ export async function fetchArchived(entityType) {
 export async function toggleArchive(entityType, id, archived) {
   const cfg = ENDPOINTS[entityType]
   if (!cfg) throw new Error(`Unsupported entity type: ${entityType}`)
-  const res = await fetch(cfg.toggle(id), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({ archived })
-  })
-  if (!res.ok) {
-    let msg = `Failed to update archive state (status ${res.status})`
-    try { const err = await res.json(); if (err.error) msg = err.error } catch (_) {}
-    throw new Error(msg)
-  }
-  return res.json()
+  return apiPost(cfg.toggle(id), { archived })
 }
 
 export function isEntityArchived(entityType, entity) {

@@ -59,6 +59,16 @@ export async function createTopic(data) {
   return apiPost('/api/topics', data)
 }
 
+export async function duplicateTopic(topicId) {
+  const topic = await getTopic(topicId)
+  const suffix = ' (Copy)'
+  return createTopic({
+    title: `${topic.title.slice(0, 200 - suffix.length)}${suffix}`,
+    content: topic.content,
+    frontmatter: topic.frontmatter,
+  })
+}
+
 export async function updateTopic(topicId, data) {
   return apiPut(`/api/topics/${topicId}`, data)
 }
