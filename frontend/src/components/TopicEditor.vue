@@ -901,6 +901,9 @@ export default {
       // Post-process: in preview mode we use previewHtml (async, tag-aware).
       // Strip any snippet placeholders that may appear if content is used elsewhere.
       if (rendered.includes('sd-snippet-ref')) {
+        // Sanitize before parsing into a live DOM node.  Otherwise an image
+        // event handler can run while the detached snippet container is built.
+        rendered = sanitizeHtml(rendered)
         const tmp = document.createElement('div')
         tmp.innerHTML = rendered
         tmp.querySelectorAll('.sd-snippet-ref').forEach(el => el.remove())

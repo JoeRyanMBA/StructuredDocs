@@ -296,6 +296,35 @@ def test_public_hosting_requires_admin(publication_app, route):
     assert db.session.get(Publication, pub_id).is_public is False
 
 
+def test_pdf_export_error_escapes_publication_title_and_exception(publication_app, monkeypatch):
+    app, pub_id, _, _ = publication_app
+    malicious_title = '</title><script>alert(1)</script><title>'
+    publication = db.session.get(Publication, pub_id)
+    publication.title = malicious_title
+    db.session.commit()
+
+    def fail_pdf_export(*_args, **_kwargs):
+        raise RuntimeError('<script>alert(2)</script>')
+
+    monkeypatch.setattr(
+        publications,
+        '_pdf_export_bytes',
+        fail_pdf_export,
+    )
+
+    response = app.test_client().get(
+        f'/api/publications/{pub_id}/export/pdf',
+        headers={'Authorization': 'Bearer ' + create_access_token(identity='1')},
+    )
+
+    body = response.get_data(as_text=True)
+    assert response.status_code == 500
+    assert malicious_title not in body
+    assert '&lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt;&lt;title&gt;' in body
+    assert '<script>alert(2)</script>' not in body
+    assert '&lt;script&gt;alert(2)&lt;/script&gt;' in body
+
+
 def test_public_slug_conflict_returns_409(publication_app):
     app, pub_id, _, _ = publication_app
     with app.app_context():

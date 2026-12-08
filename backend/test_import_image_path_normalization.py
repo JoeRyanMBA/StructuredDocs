@@ -182,6 +182,15 @@ def test_convert_markdown_to_html_drops_attribute_injection_from_markdown_image_
     assert 'onerror=' not in html
 
 
+def test_convert_markdown_to_html_does_not_inject_link_attributes():
+    html = convert_markdown_to_html(
+        '<p title="[Open](https://example.com onmouseover=alert(1)//)">Topic</p>'
+    )
+
+    assert 'onmouseover=' not in html
+    assert '<a ' not in html
+
+
 def test_convert_markdown_to_html_does_not_double_escape_image_query_entities():
     url = 'https://example.com/image.png?signature=a&amp;expires=b'
     html = convert_markdown_to_html(f'![Figure]({url})')
@@ -198,6 +207,7 @@ def test_convert_markdown_to_html_does_not_double_escape_image_query_entities():
         'data:text/html,<script>alert(1)</script>',
         '//attacker.example/path',
         'javascript&#58;alert(1)',
+        'https://example.com onmouseover=alert(1)//',
     ],
 )
 def test_convert_markdown_to_html_rejects_unsafe_link_destinations(url):
