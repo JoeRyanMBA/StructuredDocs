@@ -319,6 +319,8 @@ def create_topic_review(topic_id):
             return error
         if requester is None:
             raise RuntimeError('Requester stakeholder was not resolved')
+        if reviewer.id == requester.id:
+            return jsonify({'error': 'The requester cannot review their own topic'}), 403
 
         priority = data.get('priority', 'medium')
         if priority not in ('low','medium','high','urgent'):

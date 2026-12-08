@@ -23,7 +23,7 @@
       <div class="rde-content">
         <template v-for="seg in rawSegments" :key="seg.index">
           <!-- Unchanged text — render as HTML so formatting shows correctly -->
-          <span v-if="seg.type === 'equal'" v-html="seg.value"></span>
+          <span v-if="seg.type === 'equal'" v-html="sanitizeHtml(seg.value)"></span>
 
           <!-- A change unit: click to accept/reject -->
           <span
@@ -33,8 +33,8 @@
             :title="acceptedMap[seg.changeId] ? 'Click to reject this change' : 'Click to accept this change'"
             @click="toggle(seg.changeId)"
           >
-            <span v-if="seg.removedHtml" class="rde-removed" v-html="seg.removedHtml"></span>
-            <span v-if="seg.addedHtml"   class="rde-added"   v-html="seg.addedHtml"></span>
+            <span v-if="seg.removedHtml" class="rde-removed" v-html="sanitizeHtml(seg.removedHtml)"></span>
+            <span v-if="seg.addedHtml"   class="rde-added"   v-html="sanitizeHtml(seg.addedHtml)"></span>
             <span class="rde-badge">{{ acceptedMap[seg.changeId] ? '✓' : '✗' }}</span>
           </span>
         </template>
@@ -129,6 +129,9 @@ export default {
   },
 
   methods: {
+    sanitizeHtml(html) {
+      return normalizeReviewHtml(html)
+    },
     toggle(changeId) {
       this.acceptedMap = { ...this.acceptedMap, [changeId]: !this.acceptedMap[changeId] }
     },

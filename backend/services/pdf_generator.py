@@ -2931,7 +2931,7 @@ def convert_image_to_base64(image_src):
 
 def _safe_markdown_link_url(raw_url):
     url = unescape(str(raw_url or '').strip())
-    if not url or any(ord(char) < 32 or ord(char) == 127 for char in url):
+    if not url or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in url):
         return None
     if '\\' in url:
         return None
