@@ -324,7 +324,7 @@ import { toast } from '@/composables/useToast'
 import { getImageUrl as getResolvedImageUrl, getRetryImageSrc } from '@/services/imageUrl'
 import UsageBadge from '@/components/UsageBadge.vue'
 import TagEditor from '@/components/TagEditor.vue'
-import { API_BASE, apiGet } from '@/api/base'
+import { API_BASE, apiGet, apiPost, toFriendlyAuthError } from '@/api/base'
 
 import HelpIcon from '@/components/HelpIcon.vue'
 
@@ -434,20 +434,9 @@ export default {
       this.showBulkDeleteConfirm = false
 
       try {
-        const response = await fetch(`${this.apiBase || ''}/api/images/bulk-delete`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${localStorage.getItem('access_token') || ''}`
-          },
-          body: JSON.stringify({ image_ids: this.selectedImageIds })
+        const payload = await apiPost('/api/images/bulk-delete', {
+          image_ids: this.selectedImageIds
         })
-
-        const payload = await response.json().catch(() => ({}))
-        if (!response.ok) {
-          throw new Error(payload.error || 'Failed to delete selected images')
-        }
 
         const deletedCount = Array.isArray(payload.image_ids) ? payload.image_ids.length : this.selectedImageIds.length
         this.selectedImageIds = []
@@ -455,7 +444,7 @@ export default {
         toast.success(payload.message || `Deleted ${deletedCount} image${deletedCount === 1 ? '' : 's'} successfully.`)
       } catch (error) {
         console.error('Bulk delete failed:', error)
-        toast.error(error.message || 'Failed to delete selected images')
+        toast.error(toFriendlyAuthError(error, 'Failed to delete selected images'))
       } finally {
         this.deletingSelected = false
       }

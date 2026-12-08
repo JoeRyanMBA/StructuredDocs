@@ -4,6 +4,8 @@ StructuredDocs helps authors organize content into projects, collections, and to
 
 Logging out signs your account out on all devices. An inactivity timeout also signs out all devices when the session can be revoked.
 
+Authenticated requests automatically refresh an expired access token when your session is still valid. If you are asked to sign in again, do so before retrying the failed action; failed saves do not count as saved changes.
+
 On desktop, the navigation starts as an icon-only sidebar. Hover over it or move keyboard focus to a navigation link to expand the labels and submenus. It collapses when both the pointer and keyboard focus leave the sidebar. The expanded menu overlays the page without shifting your content. On mobile, use the menu button in the header to open and close navigation.
 
 ## Create a project
@@ -33,6 +35,10 @@ Open **Collections > Import**, choose **Collection**, and select Markdown or Wor
 ### Import multiple files as a collection
 
 On **Collections > Import**, choose **Create Collection**. Select the project and provide the new collection's name and unique ID, then choose multiple Markdown or Word files. Each file becomes one topic in the new collection. Review the import results before using the collection.
+
+### Edit collection properties
+
+On a collection's **Organize** page, edit its name, Collection ID (Form Number), or description, then leave the field to save it. Changing the project saves immediately. Collection IDs must be unique. If a save fails, the error notification shows the reason; if your session has expired, sign in again before retrying the edit.
 
 ### Copy or move a topic tree to another collection
 
