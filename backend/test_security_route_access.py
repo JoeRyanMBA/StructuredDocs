@@ -142,13 +142,13 @@ def test_deactivated_admin_token_is_rejected(security_app):
     client = security_app.test_client()
     admin_headers = headers(security_app, 2)
 
-    assert client.get('/api/admin/stats', headers=admin_headers).status_code == 403
-    assert client.get('/api/notifications', headers=admin_headers).status_code == 200
+    assert client.get('/api/admin/stats', headers=admin_headers).status_code == 401
+    assert client.get('/api/notifications', headers=admin_headers).status_code == 401
     assert client.post(
         '/api/notifications',
         json={'title': 'Blocked', 'message': 'Inactive admin'},
         headers=admin_headers,
-    ).status_code == 403
+    ).status_code == 401
 
 
 def test_svg_upload_is_rejected(security_app):
@@ -166,7 +166,7 @@ def test_inactive_admin_cannot_delete_help_links(security_app):
     with security_app.app_context():
         db.session.get(User, 2).active = False
         db.session.commit()
-    assert security_app.test_client().delete('/api/admin/help-links/1', headers=admin_headers).status_code == 403
+    assert security_app.test_client().delete('/api/admin/help-links/1', headers=admin_headers).status_code == 401
 
 
 def test_deactivation_revokes_access_and_refresh_even_after_reactivation(security_app):
