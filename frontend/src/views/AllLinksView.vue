@@ -324,7 +324,7 @@
 <script>
 import { toast } from '@/composables/useToast'
 import unsavedChangesGuard from '@/mixins/unsavedChangesGuard.js'
-import { apiRequest } from '@/api/base.js'
+import { apiRequest, toFriendlyAuthError } from '@/api/base.js'
 import { sanitizeExternalUrl } from '@/utils/sanitize.js'
 import TagEditor from '@/components/TagEditor.vue'
 
@@ -501,26 +501,18 @@ export default {
           delete payload.reference_code
         }
 
-        const response = await fetch(url, {
+        await apiRequest(url, {
           method,
-          headers: {
-            'Content-Type': 'application/json'
-          },
           body: JSON.stringify(payload)
         })
 
-        if (response.ok) {
-          toast.success(this.editingLink ? 'Link updated successfully!' : 'Link created successfully!')
-          this.lastSavedLinkSnapshot = JSON.stringify(this.linkForm)
-          this.closeEditModal()
-          await this.loadLinks()
-        } else {
-          const errorData = await response.json()
-          throw new Error(errorData.error || 'Failed to save link')
-        }
+        toast.success(this.editingLink ? 'Link updated successfully!' : 'Link created successfully!')
+        this.lastSavedLinkSnapshot = JSON.stringify(this.linkForm)
+        this.closeEditModal()
+        await this.loadLinks()
       } catch (error) {
         console.error('Failed to save link:', error)
-        toast.error(error.message || 'Failed to save link')
+        toast.error(toFriendlyAuthError(error, 'Failed to save link'))
       }
     },
 

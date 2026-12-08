@@ -285,7 +285,8 @@ import CompactToolbar from '../components/CompactToolbar.vue'
 import IconPlus from '@/components/icons/IconPlus.vue'
 import { toast } from '@/composables/useToast'
 import UsageBadge from '@/components/UsageBadge.vue'
-import { apiGet, apiPost } from '@/api/base'
+import { apiGet, apiPost, toFriendlyAuthError } from '@/api/base'
+import { duplicateTopic } from '@/api/topics'
 
 export default {
   name: 'AuthorDashboard',
@@ -591,14 +592,11 @@ export default {
     async duplicateTopic(topic) {
       // Persist duplication to backend
       try {
-        const res = await fetch(`/api/topics/${topic.id}/duplicate`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' }
-        })
-        if (!res.ok) throw new Error('Failed to duplicate topic')
+        await duplicateTopic(topic.id)
         await this.loadMyTopics()
       } catch (err) {
         console.error('Error duplicating topic:', err)
+        toast.error(toFriendlyAuthError(err, 'Failed to duplicate topic'))
       }
     },
 
