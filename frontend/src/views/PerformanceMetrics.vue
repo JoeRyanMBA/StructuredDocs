@@ -250,7 +250,7 @@
 </template>
 
 <script>
-import axios from 'axios'
+import { apiGet, toFriendlyAuthError } from '@/api/base'
 
 export default {
   name: 'PerformanceMetrics',
@@ -312,42 +312,42 @@ export default {
       
       try {
         console.log('📊 PerformanceMetrics - Loading metrics from API...')
-        const response = await axios.get('/api/metrics/')
-        console.log('✅ PerformanceMetrics - API response:', response.data)
+        const data = await apiGet('/api/metrics/')
+        console.log('✅ PerformanceMetrics - API response:', data)
         
         // Merge the API data with our current structure
-        if (response.data.database) {
-          this.metrics.database = { ...this.metrics.database, ...response.data.database }
+        if (data.database) {
+          this.metrics.database = { ...this.metrics.database, ...data.database }
         }
-        if (response.data.system) {
-          this.metrics.system = { ...this.metrics.system, ...response.data.system }
+        if (data.system) {
+          this.metrics.system = { ...this.metrics.system, ...data.system }
         }
-        if (response.data.application) {
-          if (response.data.application.users) {
-            this.metrics.users = { ...this.metrics.users, ...response.data.application.users }
+        if (data.application) {
+          if (data.application.users) {
+            this.metrics.users = { ...this.metrics.users, ...data.application.users }
           }
-          if (response.data.application.content) {
-            this.metrics.content = { ...this.metrics.content, ...response.data.application.content }
+          if (data.application.content) {
+            this.metrics.content = { ...this.metrics.content, ...data.application.content }
           }
-          if (response.data.application.performance) {
-            this.metrics.performance = { ...this.metrics.performance, ...response.data.application.performance }
+          if (data.application.performance) {
+            this.metrics.performance = { ...this.metrics.performance, ...data.application.performance }
           }
-          if (response.data.application.trends) {
-            this.metrics.trends = { ...this.metrics.trends, ...response.data.application.trends }
+          if (data.application.trends) {
+            this.metrics.trends = { ...this.metrics.trends, ...data.application.trends }
           }
-          if (response.data.application.recentOperations) {
-            this.metrics.recentOperations = response.data.application.recentOperations
+          if (data.application.recentOperations) {
+            this.metrics.recentOperations = data.application.recentOperations
           }
         }
-        if (response.data.storage) {
-          this.metrics.storage = { ...this.metrics.storage, ...response.data.storage }
+        if (data.storage) {
+          this.metrics.storage = { ...this.metrics.storage, ...data.storage }
         }
         
         console.log('✅ PerformanceMetrics - Metrics loaded successfully')
         
       } catch (error) {
         console.error('❌ PerformanceMetrics - Error loading metrics:', error)
-        this.error = 'Failed to load performance metrics: ' + (error.response?.data?.error || error.message)
+        this.error = toFriendlyAuthError(error, 'Failed to load performance metrics')
         
         // Keep the default/mock data if API fails
         console.log('🔄 Using default metrics data due to API error')
