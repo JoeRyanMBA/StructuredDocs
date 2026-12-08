@@ -266,6 +266,8 @@ def get_bulk_review_portal(token):
 
         topics_data = []
         for review in reviews:
+            if review.status == 'declined':
+                continue
             topic = review.topic
             feedback_items = [fi.to_dict() for fi in review.feedback_items]
             topics_data.append({

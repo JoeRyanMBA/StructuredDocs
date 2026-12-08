@@ -340,6 +340,18 @@ def test_task_delete_is_limited_to_admin_or_creator(app):
     assert db.session.get(Task, owner_id) is None
 
 
+def test_inactive_user_access_token_is_rejected_without_auth_version_change(app):
+    headers = auth(app, 2)
+    with app.app_context():
+        user = db.session.get(User, 2)
+        user.active = False
+        db.session.commit()
+
+    response = app.test_client().get('/api/tasks/', headers=headers)
+
+    assert response.status_code == 401
+
+
 def test_task_update_cannot_reassign_ownership(app):
     with app.app_context():
         task = Task(title='Owned', created_by='other@example.com')
@@ -886,8 +898,7 @@ def test_public_image_redirect_logs_no_absolute_path_or_url(app, caplog):
     assert 'not-found.png' not in caplog.text
 
 
-def test_shared_ip_rate_limit_key_partitions_accounts_and_tokens(app):
-    client = app.test_client()
+def test_shared_ip_rate_limit_key_only_uses_credentials_for_login(app):
     with app.test_request_context('/api/users/login', method='POST',
                                   json={'email': 'a@example.com'},
                                   environ_base={'REMOTE_ADDR': '203.0.113.10'}):
@@ -897,3 +908,49 @@ def test_shared_ip_rate_limit_key_partitions_accounts_and_tokens(app):
                                   environ_base={'REMOTE_ADDR': '203.0.113.10'}):
         second = request_rate_limit_key()
     assert first != second
+
+    with app.test_request_context('/api/reviews/1/generate-token', method='POST',
+                                  json={'email': 'a@example.com'},
+                                  environ_base={'REMOTE_ADDR': '203.0.113.10'}):
+        first = request_rate_limit_key()
+    with app.test_request_context('/api/reviews/1/generate-token', method='POST',
+                                  json={'email': 'b@example.com'},
+                                  environ_base={'REMOTE_ADDR': '203.0.113.10'}):
+        second = request_rate_limit_key()
+    assert first == second
+
+
+def test_bulk_review_portal_does_not_expose_declined_review_content(app):
+    with app.app_context():
+        requester = Stakeholder(id=10, name='Owner', email='owner@example.com')
+        reviewer = Stakeholder(id=11, name='Reviewer', email='reviewer@example.com')
+        visible_topic = Topic(id=1, title='Visible', content='Current visible content')
+        declined_topic = Topic(id=2, title='Declined', content='Revised confidential draft')
+        db.session.add_all([requester, reviewer, visible_topic, declined_topic])
+        db.session.flush()
+        batch = ReviewBatch(requester_id=10, reviewer_id=11)
+        db.session.add(batch)
+        db.session.flush()
+        db.session.add_all([
+            Review(
+                topic_id=visible_topic.id, requested_by=10, reviewer_id=11,
+                batch_id=batch.id, status='pending',
+            ),
+            Review(
+                topic_id=declined_topic.id, requested_by=10, reviewer_id=11,
+                batch_id=batch.id, status='declined',
+            ),
+            ReviewBatchToken(
+                token='declined-review-batch', batch_id=batch.id,
+                reviewer_email='reviewer@example.com',
+                expires_at=datetime.now() + timedelta(days=1),
+            ),
+        ])
+        db.session.commit()
+
+    response = app.test_client().get('/api/bulk-review/declined-review-batch')
+
+    assert response.status_code == 200
+    topics = response.get_json()['topics']
+    assert [topic['topic_title'] for topic in topics] == ['Visible']
+    assert 'Revised confidential draft' not in response.get_data(as_text=True)

@@ -19,6 +19,7 @@ import requests as _http
 from bs4 import BeautifulSoup
 import mistune
 from sqlalchemy.exc import IntegrityError
+from markupsafe import escape
 
 from ..services.pdf_generator import generate_pdf
 from ..services.kb_generator import generate_mobile_kb_html
@@ -558,7 +559,7 @@ def export_pdf(pub_id):
         error_html = f"""
         <html>
         <head>
-            <title>PDF Export Error - {pub.title}</title>
+            <title>PDF Export Error - {escape(pub.title)}</title>
             <style>
                 body {{ font-family: Arial, sans-serif; padding: 20px; }}
                 .error {{ background: #f8d7da; border: 1px solid #f5c6cb; padding: 15px; border-radius: 5px; color: #721c24; }}
@@ -569,8 +570,8 @@ def export_pdf(pub_id):
         <body>
             <div class="error">
                 <h2>PDF Export Error</h2>
-                <p>Unable to generate PDF for "<strong>{pub.title}</strong>" with format "<strong>{config_type or 'default'}</strong>".</p>
-                <p>Error: {str(e)}</p>
+                <p>Unable to generate PDF for "<strong>{escape(pub.title)}</strong>" with format "<strong>{escape(config_type or 'default')}</strong>".</p>
+                <p>Error: {escape(str(e))}</p>
             </div>
             <div class="config-info">
                 <h3>Available PDF Formats:</h3>
