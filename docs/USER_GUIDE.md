@@ -92,6 +92,8 @@ Select **Preview** above the editor to see rendered content. If the topic contai
 
 On a collection's organize page, **Preview with audience tags** previews matching snippets across the collection; it does not assign tags to topics. The selection is also used when publishing a knowledge base or PDF.
 
+Image size, alignment, and text wrapping saved in a topic are retained in mobile knowledge-base exports and hosted knowledge bases. Centered images remain centered; side-wrapped images keep text beside them.
+
 ### Normalize pasted Word line breaks
 
 The **Normalize pasted Word line breaks** checkbox is enabled by default. Leave it enabled to clean up soft line breaks when pasting Word text; turn it off if you need to preserve the pasted line breaks as-is. Your preference is saved in the browser.

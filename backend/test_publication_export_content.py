@@ -2,6 +2,7 @@ import io
 from types import SimpleNamespace
 
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask_jwt_extended import create_access_token
 
@@ -11,6 +12,7 @@ from backend.routes import publications
 from backend.routes.publications import _select_publication_content
 from backend.services.kb_generator import _rewrite_internal_topic_links
 from backend.services.kb_generator import generate_mobile_kb_html, generate_mobile_kb_html_inline
+from backend.services.pdf_generator import convert_markdown_to_html
 
 
 def test_empty_snapshot_remains_authoritative():
@@ -37,6 +39,122 @@ def test_mobile_kb_escapes_topic_and_publication_titles():
     assert '&lt;script&gt;alert(1)&lt;/script&gt;' in html
     assert '<img src=x onerror=alert(1)>' not in html
     assert '&lt;script&gt;' in html
+
+
+@pytest.mark.parametrize(
+    ('alignment', 'wrapping', 'style'),
+    [
+        ('left', 'none', 'display: block; margin-left: 0; margin-right: auto'),
+        ('center', 'none', 'display: block; margin-left: auto; margin-right: auto'),
+        ('right', 'none', 'display: block; margin-left: auto; margin-right: 0'),
+        ('left', 'text-right', 'float: left; margin: 0 12px 8px 0'),
+        ('right', 'text-left', 'float: right; margin: 0 0 8px 12px'),
+        (
+            'center', 'watermark',
+            'position: absolute; z-index: -1; top: 0px; left: 50%; '
+            'transform: translateX(-50%); opacity: 0.18',
+        ),
+    ],
+)
+def test_mobile_kb_conversion_preserves_editor_image_layout(alignment, wrapping, style):
+    source = (
+        '<p><img src="https://example.test/image.png" alt="Layout sample" '
+        f'data-sd-image-size="50%" data-sd-image-alignment="{alignment}" '
+        f'data-sd-image-wrapping="{wrapping}" style="{style}; width: 50%; height: auto"></p>'
+    )
+
+    image = BeautifulSoup(convert_markdown_to_html(source), 'html.parser').find('img')
+
+    assert image['src'] == 'https://example.test/image.png'
+    assert image['data-sd-image-size'] == '50%'
+    assert image['data-sd-image-alignment'] == alignment
+    assert image['data-sd-image-wrapping'] == wrapping
+    assert 'width: 50%' in image['style']
+    image_style = image['style'].lower()
+    for declaration in style.split('; '):
+        assert declaration.lower() in image_style
+
+
+@pytest.mark.parametrize(
+    ('size', 'size_style'),
+    [('full', 'width: 100%'), ('original', '')],
+)
+def test_mobile_kb_conversion_preserves_full_and_original_image_sizes(size, size_style):
+    source = (
+        '<img src="https://example.test/size.png" '
+        f'data-sd-image-size="{size}" data-sd-image-alignment="center" '
+        f'data-sd-image-wrapping="none" style="{size_style}; '
+        'margin-left: auto; margin-right: auto">'
+    )
+
+    image = BeautifulSoup(convert_markdown_to_html(source), 'html.parser').find('img')
+
+    assert image['data-sd-image-size'] == size
+    assert ('width: 100%' in image.get('style', '')) == bool(size_style)
+    assert image['data-sd-image-alignment'] == 'center'
+
+
+def test_mobile_kb_and_public_html_keep_published_image_layout(publication_app):
+    app, pub_id, _, _ = publication_app
+    layouts = [
+        ('left', 'none', 'margin-left: 0; margin-right: auto'),
+        ('center', 'none', 'margin-left: auto; margin-right: auto'),
+        ('right', 'none', 'margin-left: auto; margin-right: 0'),
+        ('left', 'text-right', 'float: left'),
+        ('right', 'text-left', 'float: right'),
+    ]
+    image_html = ''.join(
+        f'<p><img src="https://example.test/{alignment}-{wrapping}.png" '
+        f'data-sd-image-size="50%" data-sd-image-alignment="{alignment}" '
+        f'data-sd-image-wrapping="{wrapping}" style="width: 50%; {style}"></p>'
+        for alignment, wrapping, style in layouts
+    )
+    with app.app_context():
+        topic = Topic.query.filter_by(title='Universal').one()
+        topic_id = topic.id
+        topic.content = image_html
+        pub = db.session.get(Publication, pub_id)
+        pub.is_public = True
+        pub.public_slug = 'guide'
+        db.session.commit()
+    # The fixture has loaded existing node rows into its app-scoped session;
+    # clear them before save_nodes replaces those rows with new snapshots.
+    db.session.expunge_all()
+
+    headers = {'Authorization': f'Bearer {create_access_token(identity="1")}'}
+    client = app.test_client()
+    saved = client.post(
+        f'/api/publications/{pub_id}/nodes',
+        json={'tree': [{'topic_id': topic_id}]},
+        headers=headers,
+    )
+    assert saved.status_code == 200
+    with app.app_context():
+        snapshot = PublicationNode.query.filter_by(publication_id=pub_id).one()
+        for alignment, wrapping, _style in layouts:
+            assert f'data-sd-image-alignment="{alignment}"' in snapshot.content_snapshot
+            assert f'data-sd-image-wrapping="{wrapping}"' in snapshot.content_snapshot
+
+    exported = client.get(
+        f'/api/publications/{pub_id}/export/mobile-kb', headers=headers
+    )
+    hosted = client.get('/docs/guide/')
+    assert exported.status_code == hosted.status_code == 200
+
+    for response in (exported, hosted):
+        soup = BeautifulSoup(response.get_data(as_text=True), 'html.parser')
+        images = soup.select('.content-section img')
+        assert len(images) == len(layouts)
+        for image, (alignment, wrapping, style) in zip(images, layouts):
+            assert image['src'] == (
+                f'https://example.test/{alignment}-{wrapping}.png'
+            )
+            assert image['data-sd-image-alignment'] == alignment
+            assert image['data-sd-image-wrapping'] == wrapping
+            assert image['data-sd-image-size'] == '50%'
+            for declaration in style.split('; '):
+                assert declaration in image['style']
+        assert '[data-sd-image-alignment="center"]' in soup.style.string
 
 
 def test_mobile_kb_escapes_child_and_sibling_navigation_titles(monkeypatch, tmp_path):
