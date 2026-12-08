@@ -3004,17 +3004,41 @@ def convert_markdown_to_html(markdown_text):
         alt_match = re.search(r'\balt\s*=\s*(["\'])(.*?)\1', pre_attrs + post_attrs, re.IGNORECASE)
         alt_text = escape(unescape(alt_match.group(2)), quote=True) if alt_match else ''
         style_match = re.search(r'\bstyle\s*=\s*(["\'])(.*?)\1', pre_attrs + post_attrs, re.IGNORECASE)
-        style = style_match.group(2) if style_match else ''
-        safe_styles = []
-        for declaration in style.split(';'):
-            declaration = declaration.strip()
-            if re.match(r'^float\s*:\s*(left|right)$', declaration, re.IGNORECASE):
-                safe_styles.append(declaration)
-            elif re.match(r'^shape-outside\s*:\s*polygon\([^;{}]*\)$', declaration, re.IGNORECASE):
-                safe_styles.append(declaration)
-        style = '; '.join(safe_styles)
+        style = _safe_mobile_image_style(style_match.group(2) if style_match else '')
         style_attr = f' style="{style}"' if style else ''
-        return f'<img src="{safe_src}" alt="{alt_text}" class="mobile-kb-image"{style_attr}>'
+        preserved_attrs = []
+        image_attrs = pre_attrs + post_attrs
+        for attr, allowed_values in (
+            ('data-sd-image-size', {
+                '25%', '50%', '75%', 'full', 'original', 'custom',
+                'intrinsic-25%', 'intrinsic-50%', 'intrinsic-75%',
+            }),
+            ('data-sd-image-alignment', {'left', 'center', 'right'}),
+            ('data-sd-image-wrapping', {'none', 'text-left', 'text-right', 'watermark'}),
+        ):
+            attr_match = re.search(
+                rf'(?<![\w:-]){re.escape(attr)}\s*=\s*(["\'])(.*?)\1',
+                image_attrs,
+                re.IGNORECASE,
+            )
+            if attr_match and attr_match.group(2).lower() in allowed_values:
+                preserved_attrs.append(
+                    f' {attr}="{escape(attr_match.group(2).lower(), quote=True)}"'
+                )
+        for attr in ('width', 'height'):
+            attr_match = re.search(
+                rf'(?<![\w:-]){attr}\s*=\s*(["\'])(.*?)\1',
+                image_attrs,
+                re.IGNORECASE,
+            )
+            if attr_match and re.fullmatch(r'\d+(?:px|%)?', attr_match.group(2).strip(), re.IGNORECASE):
+                preserved_attrs.append(
+                    f' {attr}="{escape(attr_match.group(2).strip(), quote=True)}"'
+                )
+        return (
+            f'<img src="{safe_src}" alt="{alt_text}" class="mobile-kb-image"'
+            f'{style_attr}{"".join(preserved_attrs)}>'
+        )
     
     html = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', replace_markdown_image, html)
     html = re.sub(r'<img([^>]*?)src="([^"]*)"([^>]*?)>', replace_html_image, html)
@@ -3143,7 +3167,10 @@ def convert_markdown_to_html(markdown_text):
     allowed_attributes = {
         '*': ['class', 'style', 'data-topic-id', 'data-list-level'],
         'a': ['href', 'title', 'target', 'rel'],
-        'img': ['src', 'alt', 'width', 'height'],
+        'img': [
+            'src', 'alt', 'width', 'height', 'data-sd-image-size',
+            'data-sd-image-alignment', 'data-sd-image-wrapping',
+        ],
         'td': ['colspan', 'rowspan'],
         'th': ['colspan', 'rowspan', 'scope'],
     }
@@ -3156,8 +3183,10 @@ def convert_markdown_to_html(markdown_text):
 
     css_sanitizer = CSSSanitizer(allowed_css_properties={
         'float', 'shape-outside', 'width', 'height', 'max-width', 'max-height',
-        'text-align', 'margin', 'margin-left', 'margin-right',
-        'padding', 'border', 'border-radius', 'object-fit',
+        'text-align', 'margin', 'margin-left', 'margin-right', 'margin-top',
+        'margin-bottom', 'display', 'clear', 'position', 'z-index', 'top',
+        'left', 'transform', 'opacity', 'padding', 'border', 'border-radius',
+        'object-fit',
     })
     sanitized = bleach.clean(
         rendered,
@@ -3168,3 +3197,39 @@ def convert_markdown_to_html(markdown_text):
         css_sanitizer=css_sanitizer,
     )
     return sanitized.replace('<br>', '<br/>')
+
+
+def _safe_mobile_image_style(style):
+    """Keep only the editor's visual image-layout declarations for KB output."""
+    safe_styles = []
+    length = r'(?:0|auto|\d+(?:\.\d+)?(?:px|rem|em|%))'
+    for declaration in style.split(';'):
+        if ':' not in declaration:
+            continue
+        name, value = (part.strip().lower() for part in declaration.split(':', 1))
+        if name == 'float' and value in {'left', 'right'}:
+            safe_styles.append(f'{name}: {value}')
+        elif name == 'shape-outside' and re.fullmatch(r'polygon\([^;{}]*\)', value):
+            safe_styles.append(f'{name}: {value}')
+        elif name in {'width', 'height', 'max-width', 'max-height'} and (
+            re.fullmatch(length, value) or value == 'min(45%, 320px)'
+        ):
+            safe_styles.append(f'{name}: {value}')
+        elif name in {'margin', 'margin-left', 'margin-right', 'margin-top', 'margin-bottom'}:
+            if re.fullmatch(rf'{length}(?:\s+{length}){{0,3}}', value):
+                safe_styles.append(f'{name}: {value}')
+        elif name == 'display' and value == 'block':
+            safe_styles.append(f'{name}: {value}')
+        elif name == 'clear' and value == 'both':
+            safe_styles.append(f'{name}: {value}')
+        elif name == 'position' and value == 'absolute':
+            safe_styles.append(f'{name}: {value}')
+        elif name == 'z-index' and value == '-1':
+            safe_styles.append(f'{name}: {value}')
+        elif name in {'top', 'left'} and value in {'0', '0px', '50%', '100%'}:
+            safe_styles.append(f'{name}: {value}')
+        elif name == 'transform' and value in {'translatex(-50%)', 'translatex(-100%)'}:
+            safe_styles.append(f'{name}: {value}')
+        elif name == 'opacity' and value == '0.18':
+            safe_styles.append(f'{name}: {value}')
+    return '; '.join(safe_styles)
