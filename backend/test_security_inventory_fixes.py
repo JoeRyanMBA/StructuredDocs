@@ -597,7 +597,7 @@ def test_review_token_responses_hide_bearer_credentials_and_email_replacement(
     response = app.test_client().post(
         '/api/reviews/1/generate-token',
         json={'max_access_count': 2},
-        headers=auth(app, 2),
+        headers=auth(app, 1),
     )
     assert response.status_code == 201
     assert 'token' not in response.get_json()
