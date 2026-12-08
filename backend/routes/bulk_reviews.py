@@ -61,6 +61,8 @@ def create_bulk_review():
             return error
         if requester is None:
             raise RuntimeError('Requester stakeholder was not resolved')
+        if reviewer.id == requester.id:
+            return jsonify({'error': 'A requester cannot assign a review to themselves'}), 400
 
         # Preserve caller-supplied ordering
         topic_map = {t.id: t for t in topics}

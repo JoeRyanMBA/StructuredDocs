@@ -2287,6 +2287,9 @@ def _html_lists_to_pdf_markdown(text):
                 pixels = margin if unit == 'px' else margin * 16
                 item_depth = max(0, round(pixels / 24))
 
+            # Keep attacker-controlled indentation bounded to avoid huge
+            # intermediate strings and unbounded counter dictionaries.
+            item_depth = min(item_depth, 20)
             nested = item.find_all(['ol', 'ul'], recursive=False)
             for child in nested:
                 child.extract()

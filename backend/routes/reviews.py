@@ -515,6 +515,8 @@ def cancel_or_reassign_review(review_id):
                 return jsonify({'error': 'Replacement reviewer must be different from the current reviewer'}), 400
 
             replacement_reviewer = Stakeholder.query.get_or_404(replacement_reviewer_id)
+            if stakeholder and replacement_reviewer.id == stakeholder.id:
+                return jsonify({'error': 'A requester cannot assign a review to themselves'}), 400
             if not replacement_reviewer.can_review:
                 return jsonify({'error': 'Selected replacement reviewer cannot perform reviews'}), 400
 
