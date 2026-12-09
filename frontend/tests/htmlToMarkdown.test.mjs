@@ -126,6 +126,32 @@ test('htmlToMarkdown keeps trailing whitespace outside bold markers', () => {
   assert.match(marked.parse(markdown), /<strong>Enter<\/strong> the project name\./)
 })
 
+test('bold punctuation next to text survives a Markdown round trip', () => {
+  const markdown = htmlToMarkdown('<p>Before<strong>(some text)</strong>after</p>')
+  const rendered = new DOMParser().parseFromString(marked.parse(markdown), 'text/html')
+
+  assert.equal(rendered.body.textContent.trim(), 'Before(some text)after')
+  assert.equal(rendered.querySelector('strong')?.textContent, '(some text)')
+})
+
+test('adjacent bold spans survive repeated Markdown round trips', () => {
+  let html = '<p><strong>First</strong><b>Second</b> after</p>'
+  for (let i = 0; i < 2; i += 1) {
+    html = marked.parse(htmlToMarkdown(html))
+    const rendered = new DOMParser().parseFromString(html, 'text/html')
+    assert.equal(rendered.body.textContent.trim(), 'FirstSecond after')
+    assert.equal(Array.from(rendered.querySelectorAll('strong, b'), node => node.textContent).join(''), 'FirstSecond')
+  }
+})
+
+test('ambiguous bold spans preserve literal Markdown characters and nested formatting', () => {
+  const markdown = htmlToMarkdown('<p>Before<strong>(**literal** <em>and italic</em>)</strong>after</p>')
+  const rendered = new DOMParser().parseFromString(marked.parse(markdown), 'text/html')
+
+  assert.equal(rendered.body.textContent.trim(), 'Before(**literal** and italic)after')
+  assert.equal(rendered.querySelector('strong em')?.textContent, 'and italic')
+})
+
 test('htmlToMarkdown preserves safe paragraph indentation and inline formatting', () => {
   const markdown = htmlToMarkdown(
     '<p style="margin-left: 80px"><strong>Indented</strong> paragraph'
