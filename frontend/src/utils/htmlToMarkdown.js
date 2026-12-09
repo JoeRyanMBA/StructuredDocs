@@ -489,6 +489,40 @@ export function htmlToMarkdown(html) {
 
     const leadingWhitespace = content.match(/^\s*/)?.[0] || ''
     const trailingWhitespace = content.match(/\s*$/)?.[0] || ''
+    const adjacentCharacter = (direction) => {
+      let current = node
+      while (current && current !== doc.body) {
+        let sibling = current[direction]
+        while (sibling) {
+          const text = sibling.textContent || ''
+          if (text) return direction === 'previousSibling' ? text.at(-1) : text[0]
+          sibling = sibling[direction]
+        }
+        current = current.parentNode
+        if (current instanceof HTMLElement && /^(P|DIV|LI|TD|TH|H[1-6])$/.test(current.tagName)) break
+      }
+      return ''
+    }
+    const punctuation = character => Boolean(character && /[\p{P}\p{S}]/u.test(character))
+    const adjacentWord = character => Boolean(character && !/\s/u.test(character) && !punctuation(character))
+    const previous = leadingWhitespace ? ' ' : adjacentCharacter('previousSibling')
+    const next = trailingWhitespace ? ' ' : adjacentCharacter('nextSibling')
+    const sameEmphasis = sibling => sibling instanceof HTMLElement &&
+      (marker === '**' ? ['STRONG', 'B'] : ['EM', 'I']).includes(sibling.tagName)
+    if (
+      (punctuation(trimmed[0]) && adjacentWord(previous)) ||
+      (punctuation(trimmed.at(-1)) && adjacentWord(next)) ||
+      (!leadingWhitespace && sameEmphasis(node.previousSibling)) ||
+      (!trailingWhitespace && sameEmphasis(node.nextSibling))
+    ) {
+      // Inline HTML avoids ambiguous Markdown delimiter runs at these boundaries.
+      const clone = node.cloneNode(true)
+      const walker = doc.createTreeWalker(clone, window.NodeFilter.SHOW_TEXT)
+      while (walker.nextNode()) {
+        walker.currentNode.textContent = walker.currentNode.textContent.replace(/[\\`*_[\]~]/g, '\\$&')
+      }
+      return sanitizeHtml(clone.outerHTML)
+    }
     return `${leadingWhitespace}${marker}${trimmed}${marker}${trailingWhitespace}`
   }
 
