@@ -161,11 +161,34 @@ test('indent controls adjust every selected paragraph and can restore the left m
   assert.match(source, /@click="adjustParagraphIndent\(-1\)"[^>]*title="Decrease paragraph indent"/)
   instance.adjustParagraphIndent(1)
 
-  assert.deepEqual(Array.from(paragraphs, paragraph => paragraph.style.marginLeft), ['40px', '40px', ''])
-  assert.match(updates.at(-1), /style="margin-left: 40px;?"/)
+  assert.deepEqual(Array.from(paragraphs, paragraph => paragraph.style.marginLeft), ['24px', '24px', ''])
+  assert.match(updates.at(-1), /style="margin-left: 24px;?"/)
+  assert.match(marked.parse(htmlToMarkdown(updates.at(-1))), /<p style="margin-left: 24px">First paragraph<\/p>/)
+
+  instance.adjustParagraphIndent(1)
+  assert.deepEqual(Array.from(paragraphs, paragraph => paragraph.style.marginLeft), ['48px', '48px', ''])
 
   instance.adjustParagraphIndent(-1)
+  assert.deepEqual(Array.from(paragraphs, paragraph => paragraph.style.marginLeft), ['24px', '24px', ''])
+  instance.adjustParagraphIndent(-1)
   assert.deepEqual(Array.from(paragraphs, paragraph => paragraph.style.marginLeft), ['', '', ''])
+})
+
+test('outdent adjusts existing 40px margins without going below zero', () => {
+  const { editor, instance } = createEditorHarness()
+  editor.innerHTML = '<p style="margin-left: 40px">Existing paragraph</p>'
+  const paragraph = editor.querySelector('p')
+  const range = document.createRange()
+  range.setStart(paragraph.firstChild, 0)
+  range.collapse(true)
+  window.getSelection().removeAllRanges()
+  window.getSelection().addRange(range)
+  instance.saveSelection()
+
+  instance.adjustParagraphIndent(-1)
+  assert.equal(paragraph.style.marginLeft, '16px')
+  instance.adjustParagraphIndent(-1)
+  assert.equal(paragraph.style.marginLeft, '')
 })
 
 test('closes the list dropdown before applying a selected list level', () => {
