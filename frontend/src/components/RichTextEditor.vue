@@ -962,7 +962,7 @@ export default {
             return block && editor.contains(block) ? [block] : []
           })()
         : Array.from(editor.querySelectorAll(blockSelector)).filter(block => range.intersectsNode(block))
-      const increment = direction > 0 ? 40 : -40
+      const increment = direction > 0 ? 24 : -24
       let changed = false
 
       blocks.forEach(block => {
